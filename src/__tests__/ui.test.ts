@@ -108,4 +108,39 @@ describe('ui store config export/import/reset', () => {
     ui.setColumnHidden('name', true)
     expect(ui.columns.hidden).not.toContain('name')
   })
+
+  it('repairs a persisted config that already hides or omits the name column', () => {
+    // Configs saved before the name column was pinned can no longer be fixed
+    // from the UI (the menu item is disabled), so load() must repair them.
+    localStorage.setItem(
+      'transmission-web-ui',
+      JSON.stringify({ columns: { order: ['total_size', 'eta'], hidden: ['name', 'eta'] } }),
+    )
+    const ui = useUiStore()
+    expect(ui.columns.order[0]).toBe('name')
+    expect(ui.columns.hidden).toEqual(['eta'])
+  })
+
+  it('repairs an imported config that hides the name column', () => {
+    const ui = useUiStore()
+    const err = ui.importConfig(
+      JSON.stringify({
+        prefs: { columns: { order: ['name', 'eta'], hidden: ['name'], widths: { eta: 'x' } } },
+      }),
+    )
+    expect(err).toBe('')
+    expect(ui.columns.hidden).not.toContain('name')
+    expect(ui.columns.widths).toEqual({})
+  })
+
+  it('does not mutate the shared defaults through state', () => {
+    const ui = useUiStore()
+    ui.setColumnWidth('eta', 123)
+    ui.setColumnHidden('eta', true)
+    setActivePinia(createPinia())
+    localStorage.clear()
+    const fresh = useUiStore()
+    expect(fresh.columns.widths).toEqual({})
+    expect(fresh.columns.hidden).not.toContain('eta')
+  })
 })

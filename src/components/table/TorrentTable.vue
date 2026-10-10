@@ -20,7 +20,7 @@ import {
   VideoPlay,
 } from '@element-plus/icons-vue'
 import { computeActionStates, useTorrentsStore, type TorrentRow } from '../../stores/torrents'
-import { useUiStore } from '../../stores/ui'
+import { PINNED_COLUMN, useUiStore } from '../../stores/ui'
 import TorrentCell from './TorrentCell.vue'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu.vue'
 
@@ -440,7 +440,7 @@ const colMenuItems = computed<ContextMenuItem[]>(() =>
     key: c.key,
     label: c.label,
     checked: !ui.columns.hidden.includes(c.key),
-    disabled: c.key === 'name',
+    disabled: c.key === PINNED_COLUMN,
     keepOpen: true,
   })),
 )
@@ -450,7 +450,7 @@ function onRowMenuSelect(key: string): void {
 }
 
 function onColMenuSelect(key: string): void {
-  if (key === 'name') return
+  if (key === PINNED_COLUMN) return
   ui.setColumnHidden(key, !ui.columns.hidden.includes(key))
 }
 </script>

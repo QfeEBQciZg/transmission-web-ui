@@ -58,13 +58,37 @@ const DEFAULT_COLUMNS: ColumnConfig = {
   widths: {},
 }
 
+/** Primary column: always present in the order and never hidden. */
+export const PINNED_COLUMN = 'name'
+
+/**
+ * Sanitize a (possibly persisted/imported) column config into a fresh object.
+ * The pinned column can no longer be toggled from the UI, so a config that
+ * hides or omits it must be repaired here — otherwise it would stay hidden
+ * forever. Fresh arrays also keep DEFAULT_COLUMNS from being mutated via state.
+ */
+export function normalizeColumns(cfg?: Partial<ColumnConfig> | null): ColumnConfig {
+  const strings = (v: unknown, fallback: string[]): string[] =>
+    Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : [...fallback]
+  const order = strings(cfg?.order, DEFAULT_COLUMNS.order)
+  if (!order.includes(PINNED_COLUMN)) order.unshift(PINNED_COLUMN)
+  const hidden = strings(cfg?.hidden, DEFAULT_COLUMNS.hidden).filter((k) => k !== PINNED_COLUMN)
+  const widths: Record<string, number> = {}
+  if (cfg?.widths && typeof cfg.widths === 'object') {
+    for (const [k, w] of Object.entries(cfg.widths)) {
+      if (typeof w === 'number' && Number.isFinite(w) && w > 0) widths[k] = w
+    }
+  }
+  return { order, hidden, widths }
+}
+
 function defaults(): UiPrefs {
   return {
     locale: 'zh-CN',
     autoRefresh: true,
     refreshIntervalMs: 5000,
     pageSize: 50,
-    columns: DEFAULT_COLUMNS,
+    columns: normalizeColumns(DEFAULT_COLUMNS),
     folderDictionary: [],
     presetLabels: ['Movies', 'TV', 'Music', 'Software', 'Games'],
     hiddenDownloadDirs: [],
@@ -80,7 +104,7 @@ function load(): UiPrefs {
     return {
       ...defaults(),
       ...parsed,
-      columns: { ...DEFAULT_COLUMNS, ...(parsed.columns ?? {}) },
+      columns: normalizeColumns(parsed.columns),
       presetLabels: Array.isArray(parsed.presetLabels)
         ? parsed.presetLabels.filter((s): s is string => typeof s === 'string')
         : defaults().presetLabels,
@@ -142,7 +166,7 @@ export const useUiStore = defineStore('ui', {
     },
 
     setColumnHidden(key: string, hidden: boolean): void {
-      if (key === 'name' && hidden) return
+      if (key === PINNED_COLUMN && hidden) return
       const set = new Set(this.columns.hidden)
       if (hidden) set.add(key)
       else set.delete(key)
@@ -255,14 +279,7 @@ export const useUiStore = defineStore('ui', {
         next.refreshIntervalMs = p.refreshIntervalMs
       if (typeof p.pageSize === 'number' && p.pageSize >= 0) next.pageSize = p.pageSize
       if (p.columns && Array.isArray(p.columns.order) && Array.isArray(p.columns.hidden)) {
-        next.columns = {
-          order: p.columns.order.filter((k): k is string => typeof k === 'string'),
-          hidden: p.columns.hidden.filter((k): k is string => typeof k === 'string'),
-          widths:
-            typeof p.columns.widths === 'object' && p.columns.widths !== null
-              ? (p.columns.widths as Record<string, number>)
-              : {},
-        }
+        next.columns = normalizeColumns(p.columns)
       }
       if (Array.isArray(p.folderDictionary)) {
         next.folderDictionary = p.folderDictionary.filter((d): d is string => typeof d === 'string')
