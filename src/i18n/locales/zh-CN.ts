@@ -270,6 +270,7 @@ export default {
       invalid: '配置文件格式不正确：{msg}',
       success: '配置已导入',
       doImport: '导入',
+      readFailed: '读取配置文件失败',
     },
     export: {
       title: '导出配置',

@@ -271,6 +271,7 @@ export default {
       invalid: 'Invalid config file: {msg}',
       success: 'Config imported',
       doImport: 'Import',
+      readFailed: 'Failed to read config file',
     },
     export: {
       title: 'Export Config',

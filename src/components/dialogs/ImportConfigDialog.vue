@@ -22,11 +22,14 @@ defineExpose({ open })
 function onFilePicked(e: Event): void {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
+  input.value = ''
   if (!file) return
   const reader = new FileReader()
   reader.onload = () => {
     text.value = String(reader.result ?? '')
-    input.value = ''
+  }
+  reader.onerror = () => {
+    ElMessage.error(t('dialog.import.readFailed'))
   }
   reader.readAsText(file)
 }
