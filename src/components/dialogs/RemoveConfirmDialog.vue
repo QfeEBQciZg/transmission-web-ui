@@ -11,14 +11,16 @@ const torrents = useTorrentsStore()
 const visible = ref(false)
 const submitting = ref(false)
 const deleteData = ref(false)
-const ids = ref<number[]>([])
-const names = ref<string[]>([])
+interface TargetItem {
+  id: number
+  name: string
+}
+const targets = ref<TargetItem[]>([])
 
 function open(): void {
   const rows = torrents.selectedTorrents
   if (rows.length === 0) return
-  ids.value = rows.map((r) => r.id)
-  names.value = rows.map((r) => r.name)
+  targets.value = rows.map((r) => ({ id: r.id, name: r.name }))
   deleteData.value = false
   visible.value = true
 }
@@ -26,10 +28,13 @@ function open(): void {
 defineExpose({ open })
 
 async function submit(): Promise<void> {
-  if (ids.value.length === 0 || submitting.value) return
+  if (targets.value.length === 0 || submitting.value) return
   submitting.value = true
   try {
-    await torrents.remove(ids.value, deleteData.value)
+    await torrents.remove(
+      targets.value.map((t) => t.id),
+      deleteData.value,
+    )
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
@@ -42,9 +47,9 @@ async function submit(): Promise<void> {
 
 <template>
   <el-dialog v-model="visible" :title="t('dialog.remove.title')" width="480px">
-    <p class="confirm-text">{{ t('dialog.remove.confirm', { count: ids.length }) }}</p>
+    <p class="confirm-text">{{ t('dialog.remove.confirm', { count: targets.length }) }}</p>
     <div class="name-list">
-      <div v-for="(n, i) in names" :key="ids[i] ?? i" class="name">{{ n }}</div>
+      <div v-for="item in targets" :key="item.id" class="name">{{ item.name }}</div>
     </div>
     <el-checkbox v-model="deleteData">{{ t('dialog.remove.deleteData') }}</el-checkbox>
     <template #footer>
