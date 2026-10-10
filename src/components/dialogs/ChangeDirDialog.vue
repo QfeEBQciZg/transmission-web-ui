@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Close } from '@element-plus/icons-vue'
@@ -20,6 +20,10 @@ const move = ref(true)
 const verifyAfter = ref(false)
 const ids = ref<number[]>([])
 const autocompleteRef = ref<{ getData?: (q: string) => Promise<void> } | null>(null)
+
+watch(move, (val) => {
+  if (!val) verifyAfter.value = false
+})
 
 interface DirSuggestion {
   value: string
