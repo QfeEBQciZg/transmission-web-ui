@@ -57,6 +57,29 @@ jobs:
           # Generate SHA256 checksums
           (cd release-artifacts && sha256sum transmission-web-ui-dist.tar.gz transmission-web-ui-dist.zip > sha256sums.txt)
 
+      - name: Extract Release Notes from CHANGELOG
+        run: |
+          TARGET_TAG="${{ inputs.tag_name || github.ref_name }}"
+          echo "Extracting release notes for tag: ${TARGET_TAG}"
+          awk -v tag="${TARGET_TAG}" '
+            $0 ~ "^## \\[" tag "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md || true
+
+          if [ ! -s release-notes.md ] || [ -z "$(grep -v '^[[:space:]]*$' release-notes.md)" ]; then
+            echo "No matching entry found in CHANGELOG.md, falling back to git log..."
+            PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+            echo "## What's Changed" > release-notes.md
+            echo "" >> release-notes.md
+            if [ -n "$PREV_TAG" ]; then
+              git log ${PREV_TAG}..HEAD --no-merges --pretty=format:"* %s (%h)" >> release-notes.md
+            else
+              git log -n 10 --no-merges --pretty=format:"* %s (%h)" >> release-notes.md
+            fi
+          fi
+          cat release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -65,6 +88,7 @@ jobs:
             release-artifacts/transmission-web-ui-dist.tar.gz
             release-artifacts/transmission-web-ui-dist.zip
             release-artifacts/sha256sums.txt
-          generate_release_notes: true
+          body_path: release-notes.md
           draft: ${{ inputs.draft || false }}
           prerelease: ${{ inputs.prerelease || false }}
+
