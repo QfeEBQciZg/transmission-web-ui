@@ -143,4 +143,27 @@ describe('ui store config export/import/reset', () => {
     expect(fresh.columns.widths).toEqual({})
     expect(fresh.columns.hidden).not.toContain('eta')
   })
+
+  it('clears custom column widths on resetToDefaults', () => {
+    const ui = useUiStore()
+    ui.setColumnWidth('name', 300)
+    ui.setColumnWidth('eta', 150)
+    expect(ui.columns.widths).toEqual({ name: 300, eta: 150 })
+    ui.resetToDefaults()
+    expect(ui.columns.widths).toEqual({})
+  })
+
+  it('clears custom column widths when importing a config without widths', () => {
+    const ui = useUiStore()
+    ui.setColumnWidth('name', 300)
+    ui.setColumnWidth('eta', 150)
+    expect(ui.columns.widths).toEqual({ name: 300, eta: 150 })
+    const err = ui.importConfig(
+      JSON.stringify({
+        prefs: { columns: { order: ['name', 'eta'], hidden: [] } },
+      }),
+    )
+    expect(err).toBe('')
+    expect(ui.columns.widths).toEqual({})
+  })
 })

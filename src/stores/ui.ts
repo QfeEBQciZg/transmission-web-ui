@@ -220,7 +220,7 @@ export const useUiStore = defineStore('ui', {
 
     /** Reset all UI preferences to defaults (settings dialog "Restore Defaults"). */
     resetToDefaults(): void {
-      this.$patch(defaults())
+      this.$state = defaults()
       this.persist()
     },
 
@@ -293,7 +293,7 @@ export const useUiStore = defineStore('ui', {
         )
       }
       if (typeof p.sidebarCollapsed === 'boolean') next.sidebarCollapsed = p.sidebarCollapsed
-      this.$patch(next)
+      this.$state = next
       this.persist()
       return ''
     },
