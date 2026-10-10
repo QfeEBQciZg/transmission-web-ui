@@ -72,6 +72,9 @@ export function normalizeColumns(cfg?: Partial<ColumnConfig> | null): ColumnConf
     Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : [...fallback]
   const order = strings(cfg?.order, DEFAULT_COLUMNS.order)
   if (!order.includes(PINNED_COLUMN)) order.unshift(PINNED_COLUMN)
+  for (const col of DEFAULT_COLUMNS.order) {
+    if (!order.includes(col)) order.push(col)
+  }
   const hidden = strings(cfg?.hidden, DEFAULT_COLUMNS.hidden).filter((k) => k !== PINNED_COLUMN)
   const widths: Record<string, number> = {}
   if (cfg?.widths && typeof cfg.widths === 'object') {

@@ -166,4 +166,17 @@ describe('ui store config export/import/reset', () => {
     expect(err).toBe('')
     expect(ui.columns.widths).toEqual({})
   })
+
+  it('backfills missing standard columns into order when loading or importing', () => {
+    localStorage.setItem(
+      'transmission-web-ui',
+      JSON.stringify({ columns: { order: ['total_size', 'eta'], hidden: [] } }),
+    )
+    const ui = useUiStore()
+    expect(ui.columns.order[0]).toBe('name')
+    expect(ui.columns.order).toContain('total_size')
+    expect(ui.columns.order).toContain('eta')
+    expect(ui.columns.order).toContain('upload_ratio')
+    expect(ui.columns.order).toContain('done_date')
+  })
 })
