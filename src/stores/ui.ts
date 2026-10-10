@@ -218,7 +218,7 @@ export const useUiStore = defineStore('ui', {
       this.persist()
     },
 
-    /** Reset all UI preferences to defaults (settings dialog "恢复默认"). */
+    /** Reset all UI preferences to defaults (settings dialog "Restore Defaults"). */
     resetToDefaults(): void {
       this.$patch(defaults())
       this.persist()

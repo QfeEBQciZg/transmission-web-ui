@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useSessionStore } from '../../stores/session'
 import { formatBytes, formatDuration } from '../../utils/format'
 
-/** Transfer statistics dialog (sidebar "传输统计" node). */
+/** Transfer statistics dialog (sidebar "Statistics" node). */
 const { t } = useI18n()
 const session = useSessionStore()
 
