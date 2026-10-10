@@ -21,6 +21,7 @@ import {
 } from '@element-plus/icons-vue'
 import { computeActionStates, useTorrentsStore, type TorrentRow } from '../../stores/torrents'
 import { PINNED_COLUMN, useUiStore } from '../../stores/ui'
+import { sortRatioValue } from '../../utils/format'
 import TorrentCell from './TorrentCell.vue'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu.vue'
 
@@ -83,7 +84,7 @@ const columnDefs = computed<ColumnDef[]>(() => [
     width: 80,
     align: 'right',
     sortable: true,
-    sortBy: (r) => r.upload_ratio,
+    sortBy: (r) => sortRatioValue(r.upload_ratio),
   },
   {
     key: 'status',

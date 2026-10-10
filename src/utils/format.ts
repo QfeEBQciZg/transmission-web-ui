@@ -63,6 +63,17 @@ export function formatRatio(ratio: number): string {
   return ratio.toFixed(2)
 }
 
+/**
+ * Map an upload ratio to a sortable numeric value.
+ * -2 (infinite) maps to +Infinity so it sorts above all finite ratios in descending order;
+ * -1 (no activity) remains -1 (below 0, lowest priority).
+ */
+export function sortRatioValue(ratio: number): number {
+  if (ratio === -1) return -1
+  if (ratio < 0) return Number.POSITIVE_INFINITY
+  return ratio
+}
+
 /** Human-readable key for a torrent status code (i18n lookup key, not text). */
 export function statusKey(status: TorrentStatusCode | number): string {
   switch (status) {

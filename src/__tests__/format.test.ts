@@ -9,6 +9,7 @@ import {
   formatSpeed,
   formatTimestamp,
   labelColor,
+  sortRatioValue,
   statusKey,
 } from '../utils/format'
 
@@ -67,6 +68,24 @@ describe('formatRatio', () => {
     expect(formatRatio(-1)).toBe('-')
     expect(formatRatio(-2)).toBe('∞')
     expect(formatRatio(1.234)).toBe('1.23')
+  })
+})
+
+describe('sortRatioValue', () => {
+  it('maps -2 to +Infinity, -1 to -1, and preserves positive ratios', () => {
+    expect(sortRatioValue(-2)).toBe(Number.POSITIVE_INFINITY)
+    expect(sortRatioValue(-1)).toBe(-1)
+    expect(sortRatioValue(0)).toBe(0)
+    expect(sortRatioValue(2.5)).toBe(2.5)
+
+    const ratios = [2.5, -1, 0, -2, 10.0]
+    // Ascending sort
+    const asc = [...ratios].sort((a, b) => sortRatioValue(a) - sortRatioValue(b))
+    expect(asc).toEqual([-1, 0, 2.5, 10.0, -2])
+
+    // Descending sort
+    const desc = [...ratios].sort((a, b) => sortRatioValue(b) - sortRatioValue(a))
+    expect(desc).toEqual([-2, 10.0, 2.5, 0, -1])
   })
 })
 
