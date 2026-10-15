@@ -166,6 +166,12 @@ function onCommand(cmd: string): void {
     case 'copy-magnet':
       void copyMagnet()
       break
+    case 'refresh':
+      void run(() => {
+        torrents.needFullRefresh = true
+        return torrents.refresh()
+      })
+      break
   }
 }
 
@@ -187,9 +193,13 @@ onMounted(async () => {
   window.addEventListener('drop', onDrop)
   try {
     await session.init()
-    if (ui.autoRefresh) torrents.startPolling(ui.refreshIntervalMs)
+    if (ui.autoRefresh) {
+      torrents.startPolling(ui.refreshIntervalMs)
+    } else {
+      await torrents.refresh()
+    }
   } catch {
-    // Connection failure is surfaced through session.lastError.
+    // Connection failure is surfaced through session.lastError / torrents.lastPollError.
   }
 })
 
@@ -234,7 +244,15 @@ onBeforeUnmount(() => {
       <div class="main-area">
         <SideNav />
         <main class="center">
-          <div v-if="!session.connected && !session.lastError" class="connecting">
+          <div
+            v-if="
+              !torrents.loaded &&
+              !session.lastError &&
+              !torrents.lastPollError &&
+              (!session.connected || session.supported)
+            "
+            class="connecting"
+          >
             <p class="connecting-text">{{ t('session.connecting') }}</p>
             <el-skeleton :rows="10" animated />
           </div>

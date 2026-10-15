@@ -14,6 +14,7 @@ import {
   MoreFilled,
   Odometer,
   PriceTag,
+  Refresh,
   Search,
   Setting,
   Sort,
@@ -166,6 +167,12 @@ onBeforeUnmount(() => {
         </el-dropdown-menu>
       </template>
     </el-dropdown>
+    <el-button
+      size="small"
+      :icon="Refresh"
+      :title="t('toolbar.refresh')"
+      @click="cmd('refresh')"
+    />
     <el-button size="small" :icon="Setting" @click="cmd('system-config')">
       {{ t('toolbar.settings') }}
     </el-button>

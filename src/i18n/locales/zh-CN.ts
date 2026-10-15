@@ -45,6 +45,7 @@ export default {
     copyPath: '复制路径',
     search: '搜索种子…',
     tools: '更多',
+    refresh: '刷新',
     settings: '设置',
     altSpeed: '定时限速',
   },
