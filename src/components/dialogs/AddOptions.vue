@@ -34,7 +34,7 @@ const dirOptions = computed(() => {
     if (d) set.add(d)
   }
   for (const h of ui.hiddenDownloadDirs) {
-    set.delete(h)
+    if (h !== session.downloadDir) set.delete(h)
   }
   return [...set]
 })
@@ -51,6 +51,7 @@ function queryDirSearch(queryString: string, cb: (results: DirSuggestion[]) => v
 }
 
 function handleRemoveDir(path: string): void {
+  if (path === session.downloadDir) return
   ui.removeKnownDir(path)
   void autocompleteRef.value?.getData?.(dir.value)
 }
@@ -78,6 +79,7 @@ const labelOptions = computed(() => {
           <div class="dir-item">
             <span class="dir-text" :title="item.value">{{ item.value }}</span>
             <el-icon
+              v-if="item.value !== session.downloadDir"
               class="dir-delete-btn"
               :title="t('dialog.common.removeDir')"
               @click.stop.prevent="handleRemoveDir(item.value)"
