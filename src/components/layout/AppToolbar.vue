@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlarmClock,
@@ -41,6 +41,14 @@ function cmd(name: string): void {
  *  list, so applying it on every keystroke is wasted work. */
 const searchInput = ref(torrents.searchText)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(
+  () => torrents.searchText,
+  (v) => {
+    clearTimeout(searchTimer)
+    if (v !== searchInput.value) searchInput.value = v
+  },
+)
 
 function onSearchInput(v: string): void {
   searchInput.value = v
