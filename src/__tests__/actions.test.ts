@@ -234,12 +234,32 @@ describe('selection & full-refresh bookkeeping', () => {
     expect(store.lastPollError).toBe('')
   })
 
-  it('prunes checked ids that disappear from the daemon', async () => {
+  it('prunes checked ids and selectedId that disappear from the daemon', async () => {
     const store = await seed([makeTorrent({ id: 1 }), makeTorrent({ id: 2 })])
     store.setSelection([1, 2])
+    store.select(2)
     torrentGetMock.mockResolvedValueOnce({ torrents: [], removed: [2] })
     await store.refresh()
     expect(store.selectedIds).toEqual([1])
+    expect(store.selectedId).toBeNull()
+  })
+
+  it('refreshOne merges into an existing torrent and ignores removed torrents', async () => {
+    const store = await seed([makeTorrent({ id: 1, name: 'ubuntu.iso' })])
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [{ id: 1, comment: 'official' } as Torrent],
+    })
+    const merged = await store.refreshOne(1, ['comment'])
+    expect(merged?.name).toBe('ubuntu.iso')
+    expect(merged?.comment).toBe('official')
+
+    // Torrent 99 does not exist in store.all (e.g. deleted while detail fetch was in flight).
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [{ id: 99, comment: 'stale' } as Torrent],
+    })
+    const ghost = await store.refreshOne(99, ['comment'])
+    expect(ghost).toBeNull()
+    expect(store.all[99]).toBeUndefined()
   })
 
   it('forces a full refetch when the daemon torrent count changes', async () => {

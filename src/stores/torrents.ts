@@ -454,8 +454,11 @@ export const useTorrentsStore = defineStore('torrents', {
             for (const t of full.torrents) this.all[t.id] = t
           }
         }
-        // Drop checked ids that no longer exist on the daemon.
+        // Drop checked/selected ids that no longer exist on the daemon.
         this.selectedIds = this.selectedIds.filter((id) => id in this.all)
+        if (this.selectedId != null && !(this.selectedId in this.all)) {
+          this.selectedId = null
+        }
         this.lastPollError = ''
         this.lastRefreshAt = Date.now()
       } catch (e) {
@@ -521,9 +524,8 @@ export const useTorrentsStore = defineStore('torrents', {
     async refreshOne(id: number, fields: readonly string[]): Promise<Torrent | null> {
       const resp = await torrentGet(fields, [id])
       const t = resp.torrents[0]
-      if (!t) return null
-      if (this.all[id]) Object.assign(this.all[id], t)
-      else this.all[id] = t
+      if (!t || !this.all[id]) return null
+      Object.assign(this.all[id], t)
       return this.all[id]
     },
 
