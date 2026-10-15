@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.1.3] - 2026-10-15
+
+### Fixed
+- **Multi-select label editing**: Applied differential label updates so non-shared labels on individual torrents are preserved during batch edits.
+- **Detail table selection persistence**: Preserved multi-row selections across background poll updates in the Files and Trackers tabs.
+- **Speed limit value preservation**: Retained existing speed limit values when unchecking speed limits instead of resetting them to `0`.
+- **Polling and RPC reliability**: Prevented duplicate polling loops, capped HTTP 409 session handshakes to a single retry, and isolated post-action refresh errors.
+- **Dialog and state consistency**: Synced settings drafts after config import/reset, prevented hiding the default download directory, and kept status bar free space scoped to the default directory.
+
+### Security
+- **Install script hardening**: Verified downloaded release archives against `sha256sums.txt` and removed the `--rpc-auth` CLI flag in `scripts/install.sh`.
+
 ## [v0.1.2] - 2026-10-10
 
 ### Fixed
