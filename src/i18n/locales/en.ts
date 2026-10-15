@@ -256,6 +256,7 @@ export default {
         count: 'Torrents',
         action: 'Action',
         clearLabel: 'Clear All',
+        clearConfirm: 'Remove label "{name}" from {count} torrent(s)?',
         cleared: 'Removed label from {count} torrents',
       },
       footer: {

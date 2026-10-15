@@ -255,6 +255,7 @@ export default {
         count: '种子数量',
         action: '操作',
         clearLabel: '清除标签',
+        clearConfirm: '确定要从 {count} 个种子中移除标签“{name}”吗？',
         cleared: '已从 {count} 个种子中移除该标签',
       },
       footer: {

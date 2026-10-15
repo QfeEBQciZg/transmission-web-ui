@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { blocklistUpdate, freeSpace, portTest } from '../../api/rpc'
 import { useSessionStore } from '../../stores/session'
@@ -113,10 +113,24 @@ async function batchClearLabel(labelName: string): Promise<void> {
   const affected = Object.values(torrents.all).filter((t) => (t.labels ?? []).includes(labelName))
   if (affected.length === 0) return
   try {
-    for (const t of affected) {
-      const updated = (t.labels ?? []).filter((l) => l !== labelName)
-      await torrents.setLabels([t.id], updated)
-    }
+    await ElMessageBox.confirm(
+      t('dialog.config.labels.clearConfirm', { name: labelName, count: affected.length }),
+      t('dialog.config.labels.clearLabel'),
+      {
+        type: 'warning',
+        confirmButtonText: t('dialog.common.ok'),
+        cancelButtonText: t('dialog.common.cancel'),
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    await torrents.updateLabels(
+      affected.map((t) => t.id),
+      [labelName],
+      [],
+    )
     ElMessage.success(t('dialog.config.labels.cleared', { count: affected.length }))
   } catch (e) {
     ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
