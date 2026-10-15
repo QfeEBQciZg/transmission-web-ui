@@ -168,6 +168,14 @@ async function queryFreeSpace(dir: string): Promise<void> {
   }
 }
 
+function loadUiDrafts(): void {
+  folderDictText.value = ui.folderDictionary.join('\n')
+  moreAutoRefresh.value = ui.autoRefresh
+  moreRefreshSeconds.value = Math.round(ui.refreshIntervalMs / 1000)
+  morePageSize.value = ui.pageSize
+  presetLabelsList.value = [...ui.presetLabels]
+}
+
 function open(): void {
   const s = session.session
   if (s) {
@@ -216,11 +224,7 @@ function open(): void {
   }
   activeTab.value = 'basic'
   portTestResult.value = ''
-  folderDictText.value = ui.folderDictionary.join('\n')
-  moreAutoRefresh.value = ui.autoRefresh
-  moreRefreshSeconds.value = Math.round(ui.refreshIntervalMs / 1000)
-  morePageSize.value = ui.pageSize
-  presetLabelsList.value = [...ui.presetLabels]
+  loadUiDrafts()
   visible.value = true
   void queryFreeSpace(form.download_dir)
 }
@@ -253,6 +257,7 @@ async function save(): Promise<void> {
 
 function restoreDefaults(): void {
   ui.resetToDefaults()
+  loadUiDrafts()
   ElMessage.success(t('options.saved'))
 }
 
@@ -737,7 +742,7 @@ async function updateBlocklist(): Promise<void> {
       </div>
     </template>
 
-    <ImportConfigDialog ref="importDialog" />
+    <ImportConfigDialog ref="importDialog" @imported="loadUiDrafts" />
     <ExportConfigDialog ref="exportDialog" />
   </el-dialog>
 </template>

@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { useUiStore } from '../../stores/ui'
 
 /** Import UI config: paste JSON or pick a file (exported by ExportConfigDialog). */
+const emit = defineEmits<{ imported: [] }>()
 const { t } = useI18n()
 const ui = useUiStore()
 
@@ -37,6 +38,7 @@ function onFilePicked(e: Event): void {
 function doImport(): void {
   const err = ui.importConfig(text.value)
   if (err === '') {
+    emit('imported')
     ElMessage.success(t('dialog.import.success'))
     visible.value = false
   } else {
