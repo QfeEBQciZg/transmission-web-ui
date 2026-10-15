@@ -38,7 +38,6 @@ GH_PROXY="${GH_PROXY:-}"
 AUTO_YES=0
 DO_RESTORE=0
 RPC_URL="${RPC_URL:-http://127.0.0.1:9091/transmission/rpc}"
-RPC_AUTH="${RPC_AUTH:-}"
 TMP_DIR=""
 
 log() { printf '%s\n' "$*" >&2; }
@@ -79,7 +78,6 @@ Options:
   --target <dir>            explicit target web directory
   --restore                 restore the stock UI (index.original.html -> index.html)
   --rpc-url <url>           RPC endpoint for version check fallback (default: http://127.0.0.1:9091/transmission/rpc)
-  --rpc-auth <user:pass>    credentials for the RPC fallback
   -y, --yes                 skip the confirmation prompt
   -h, --help                show this help message
 EOF
@@ -114,15 +112,13 @@ ver_ge() {
 # Extract field $1 from session_get over the 409 handshake; prints the value.
 rpc_session_field() {
   command -v curl >/dev/null 2>&1 || return 1
-  local body auth_args resp sid
+  local body resp sid
   body='{"jsonrpc":"2.0","method":"session_get","params":{"fields":["version","rpc_version_semver"]},"id":1}'
-  auth_args=()
-  if [ -n "$RPC_AUTH" ]; then auth_args=(--user "$RPC_AUTH"); fi
-  resp=$(curl -s -i "${auth_args[@]}" -X POST -H 'Content-Type: application/json' \
+  resp=$(curl -s -i -X POST -H 'Content-Type: application/json' \
     --data "$body" "$RPC_URL" 2>/dev/null) || return 1
   sid=$(printf '%s' "$resp" | sed -n 's/^[Xx]-[Tt]ransmission-[Ss]ession-[Ii]d:[[:space:]]*\(.*\)$/\1/p' | tr -d '\r')
   [ -n "$sid" ] || return 1
-  resp=$(curl -s "${auth_args[@]}" -X POST -H 'Content-Type: application/json' \
+  resp=$(curl -s -X POST -H 'Content-Type: application/json' \
     -H "X-Transmission-Session-Id: $sid" --data "$body" "$RPC_URL" 2>/dev/null) || return 1
   printf '%s' "$resp" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
 }
@@ -152,7 +148,7 @@ enforce_version_gate() {
     ver_ge "$sv" "$MIN_RPC_SEMVER" && return 0
     die "RPC protocol $sv detected, but this UI requires >= $MIN_RPC_SEMVER (Transmission $MIN_TR_VERSION+)."
   fi
-  die "Cannot determine the Transmission version (no local binary, RPC unreachable at $RPC_URL). Refusing to install: this UI supports Transmission $MIN_TR_VERSION+ only."
+  die "Cannot determine the Transmission version (no local binary, RPC unreachable or authentication required at $RPC_URL). Refusing to install: this UI supports Transmission $MIN_TR_VERSION+ only."
 }
 
 # ---------------------------------------------------------------------------
@@ -431,7 +427,6 @@ while [ $# -gt 0 ]; do
     --release) FORCE_RELEASE=1 ;;
     --mirror | --proxy) shift; GH_PROXY="${1:?--mirror needs a value}" ;;
     --rpc-url) shift; RPC_URL="${1:?--rpc-url needs a value}" ;;
-    --rpc-auth) shift; RPC_AUTH="${1:?--rpc-auth needs a value}" ;;
     -y | --yes) AUTO_YES=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "Unknown option: $1 (see --help)" ;;
