@@ -16,17 +16,35 @@ const upEnabled = ref(false)
 const upLimit = ref(512)
 const ids = ref<number[]>([])
 
+function applyRowsState(): void {
+  const rows = torrents.selectedTorrents
+  if (rows.length === 0) return
+  downEnabled.value = rows.every((r) => r.download_limited === true)
+  downLimit.value = rows.find((r) => (r.download_limit ?? 0) > 0)?.download_limit ?? 1024
+  upEnabled.value = rows.every((r) => r.upload_limited === true)
+  upLimit.value = rows.find((r) => (r.upload_limit ?? 0) > 0)?.upload_limit ?? 512
+}
+
 function open(): void {
   const rows = torrents.selectedTorrents
   if (rows.length === 0) return
   ids.value = rows.map((r) => r.id)
-  // Initialize from the single selected torrent when its detail fields are present.
-  const single = rows.length === 1 ? rows[0] : null
-  downEnabled.value = single?.download_limited ?? false
-  downLimit.value = single?.download_limit ?? 1024
-  upEnabled.value = single?.upload_limited ?? false
-  upLimit.value = single?.upload_limit ?? 512
+  applyRowsState()
   visible.value = true
+  // Backfill limit fields if the first selected torrent has not loaded detail fields yet.
+  if (rows[0].download_limited === undefined) {
+    void torrents
+      .refreshOne(rows[0].id, [
+        'download_limited',
+        'download_limit',
+        'upload_limited',
+        'upload_limit',
+      ])
+      .then(() => {
+        if (visible.value) applyRowsState()
+      })
+      .catch(() => {})
+  }
 }
 
 defineExpose({ open })
@@ -37,9 +55,9 @@ async function submit(): Promise<void> {
   try {
     await torrents.setSpeedLimits(ids.value, {
       download_limited: downEnabled.value,
-      download_limit: downEnabled.value ? downLimit.value : 0,
+      ...(downEnabled.value ? { download_limit: downLimit.value } : {}),
       upload_limited: upEnabled.value,
-      upload_limit: upEnabled.value ? upLimit.value : 0,
+      ...(upEnabled.value ? { upload_limit: upLimit.value } : {}),
     })
     torrents.clearSelection()
     visible.value = false

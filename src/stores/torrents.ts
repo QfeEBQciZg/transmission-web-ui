@@ -629,13 +629,19 @@ export const useTorrentsStore = defineStore('torrents', {
       ids: number[],
       limits: {
         download_limited: boolean
-        download_limit: number
+        download_limit?: number
         upload_limited: boolean
-        upload_limit: number
+        upload_limit?: number
       },
     ): Promise<void> {
       if (ids.length === 0) return
-      await torrentSet(ids, { ...limits })
+      const payload: Record<string, unknown> = {
+        download_limited: limits.download_limited,
+        upload_limited: limits.upload_limited,
+      }
+      if (limits.download_limit !== undefined) payload.download_limit = limits.download_limit
+      if (limits.upload_limit !== undefined) payload.upload_limit = limits.upload_limit
+      await torrentSet(ids, payload)
       await this.requestRefresh()
     },
 

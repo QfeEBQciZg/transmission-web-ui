@@ -170,19 +170,17 @@ describe('selection-driven actions', () => {
     expect(torrentActionMock).not.toHaveBeenCalled()
   })
 
-  it('setSpeedLimits forwards KB/s limits with limited flags', async () => {
+  it('setSpeedLimits forwards KB/s limits and omits disabled limit values when not provided', async () => {
     const store = await seed([makeTorrent({ id: 1 })])
     await store.setSpeedLimits([1, 2], {
       download_limited: true,
       download_limit: 512,
       upload_limited: false,
-      upload_limit: 0,
     })
     expect(torrentSetMock).toHaveBeenCalledWith([1, 2], {
       download_limited: true,
       download_limit: 512,
       upload_limited: false,
-      upload_limit: 0,
     })
   })
 
