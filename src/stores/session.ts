@@ -59,7 +59,9 @@ export const useSessionStore = defineStore('session', {
         this.connected = true
         this.lastError = ''
         this.initialized = true
-        await Promise.all([this.refreshStats(), this.refreshFreeSpace()])
+        if (this.supported) {
+          await Promise.all([this.refreshStats(), this.refreshFreeSpace()])
+        }
         // eslint-disable-next-line no-console
         console.info(
           `[rpc] connected: Transmission ${this.session.version}, rpc ${this.rpcVersionSemver}`,

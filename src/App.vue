@@ -193,6 +193,7 @@ onMounted(async () => {
   window.addEventListener('drop', onDrop)
   try {
     await session.init()
+    if (!session.supported) return
     if (ui.autoRefresh) {
       torrents.startPolling(ui.refreshIntervalMs)
     } else {
@@ -206,7 +207,7 @@ onMounted(async () => {
 // Apply auto-refresh preference changes immediately: the interval is
 // captured by the polling closure, so the loop must be restarted.
 watch([() => ui.autoRefresh, () => ui.refreshIntervalMs], ([enabled, intervalMs]) => {
-  if (!session.connected) return
+  if (!session.connected || !session.supported) return
   if (enabled) torrents.startPolling(intervalMs)
   else torrents.stopPolling()
 })
