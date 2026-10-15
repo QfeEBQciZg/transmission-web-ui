@@ -264,6 +264,48 @@ describe('torrents store refresh', () => {
     await store.refresh()
     expect(torrentGetMock).toHaveBeenLastCalledWith(TORRENT_LIST_FIELDS)
   })
+
+  it('prevents duplicate polling chains when restarted while a refresh is in flight', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useTorrentsStore()
+      let resolveFirst!: (val: { torrents: Torrent[] }) => void
+      torrentGetMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve
+          }),
+      )
+      torrentGetMock.mockResolvedValue({ torrents: [] })
+
+      // Start first loop (1000ms) and let session.refreshStats() settle so torrentGet is in flight.
+      store.startPolling(1000)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(typeof resolveFirst).toBe('function')
+
+      // Restart loop with a new interval (5000ms) before the first refresh finishes.
+      store.startPolling(5000)
+
+      // Finish the in-flight refresh.
+      resolveFirst({ torrents: [] })
+      await vi.advanceTimersByTimeAsync(0)
+
+      const callsAfterInit = torrentGetMock.mock.calls.length
+      // The old 1000ms chain must not fire at t=1000ms.
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(torrentGetMock.mock.calls.length).toBe(callsAfterInit)
+
+      // Only the new 5000ms chain fires at t=5000ms.
+      await vi.advanceTimersByTimeAsync(3500)
+      expect(torrentGetMock.mock.calls.length).toBe(callsAfterInit + 1)
+
+      store.stopPolling()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(torrentGetMock.mock.calls.length).toBe(callsAfterInit + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('category indexes', () => {

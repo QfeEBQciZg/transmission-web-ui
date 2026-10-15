@@ -290,6 +290,7 @@ interface TorrentsState {
 }
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollGen = 0
 let polling = false // reentrancy guard
 
 export const useTorrentsStore = defineStore('torrents', {
@@ -470,20 +471,22 @@ export const useTorrentsStore = defineStore('torrents', {
     startPolling(intervalMs = 5000): void {
       this.stopPolling()
       this.polling = true
+      const gen = ++pollGen
       const tick = async () => {
-        if (!this.polling) return
+        if (gen !== pollGen) return
         try {
           await this.refresh()
         } catch (e) {
           // eslint-disable-next-line no-console
           console.error('[rpc] poll failed', e)
         }
-        if (this.polling) pollTimer = setTimeout(tick, intervalMs)
+        if (gen === pollGen) pollTimer = setTimeout(tick, intervalMs)
       }
       void tick()
     },
 
     stopPolling(): void {
+      pollGen++
       this.polling = false
       if (pollTimer) {
         clearTimeout(pollTimer)
@@ -647,6 +650,7 @@ export const useTorrentsStore = defineStore('torrents', {
 
 // Test-only helper: reset the module-level poll guard.
 export function __resetPollingForTests(): void {
+  pollGen++
   polling = false
   if (pollTimer) {
     clearTimeout(pollTimer)
