@@ -79,8 +79,8 @@ export const useSessionStore = defineStore('session', {
       this.stats = await sessionStats()
     },
 
-    async refreshFreeSpace(path?: string): Promise<void> {
-      const dir = path ?? this.session?.download_dir
+    async refreshFreeSpace(): Promise<void> {
+      const dir = this.session?.download_dir
       if (!dir) return
       try {
         this.freeSpace = await freeSpace(dir)

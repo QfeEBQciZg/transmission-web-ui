@@ -621,7 +621,6 @@ export const useTorrentsStore = defineStore('torrents', {
       if (ids.length === 0 || !dir) return
       await torrentSetLocation(ids, dir, move)
       if (verifyAfter) await torrentAction('torrent_verify', ids)
-      void useSessionStore().refreshFreeSpace(dir)
       await this.requestRefresh(true)
     },
 
