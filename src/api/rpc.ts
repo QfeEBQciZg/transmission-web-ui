@@ -69,7 +69,11 @@ export function compareSemver(a: string, b: string): number {
   return 0
 }
 
-async function postOnce<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+async function postOnce<T>(
+  method: string,
+  params?: Record<string, unknown>,
+  retried = false,
+): Promise<T> {
   const body: JsonRpcRequest = { jsonrpc: '2.0', method, params, id: nextId++ }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (sessionId) headers['X-Transmission-Session-Id'] = sessionId
@@ -81,12 +85,13 @@ async function postOnce<T>(method: string, params?: Record<string, unknown>): Pr
   })
 
   if (resp.status === 409) {
+    if (retried) throw new RpcError('Handshake failed: repeated 409')
     const newId = resp.headers.get('X-Transmission-Session-Id')
     if (!newId) throw new RpcError('Handshake failed: no X-Transmission-Session-Id in 409')
     sessionId = newId
     handshakeRpcVersion = resp.headers.get('X-Transmission-Rpc-Version') ?? ''
     // Replay the same request once with the fresh session id.
-    return postOnce<T>(method, params)
+    return postOnce<T>(method, params, true)
   }
 
   if (!resp.ok) {

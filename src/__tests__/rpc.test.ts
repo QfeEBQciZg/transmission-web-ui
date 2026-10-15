@@ -113,4 +113,12 @@ describe('rpc client', () => {
 
     await expect(rpcCall('session_get')).rejects.toThrow('Handshake failed')
   })
+
+  it('throws RpcError instead of recursing infinitely on repeated 409 responses', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => handshakeResponse('sess-loop', '6.0.0'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(rpcCall('session_get')).rejects.toThrow('Handshake failed: repeated 409')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
 })
