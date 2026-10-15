@@ -228,6 +228,48 @@ export function buildFolderTree(dirs: Array<{ dir: string; count: number }>): Fo
   return roots
 }
 
+/**
+ * Compute per-torrent label updates from the diff between initial common
+ * labels and final labels, preserving each torrent's non-shared labels and
+ * grouping torrents with identical target label sets into a single RPC batch.
+ */
+export function computeLabelUpdates(
+  torrents: ReadonlyArray<Pick<Torrent, 'id' | 'labels'>>,
+  initialCommon: readonly string[],
+  finalLabels: readonly string[],
+): Array<{ ids: number[]; labels: string[] }> {
+  const initialSet = new Set(initialCommon)
+  const finalSet = new Set(finalLabels)
+  const added = finalLabels.filter((l) => !initialSet.has(l))
+  const removed = new Set(initialCommon.filter((l) => !finalSet.has(l)))
+
+  const groups = new Map<string, { ids: number[]; labels: string[] }>()
+  for (const t of torrents) {
+    const next: string[] = []
+    const seen = new Set<string>()
+    for (const l of t.labels ?? []) {
+      if (!removed.has(l) && !seen.has(l)) {
+        seen.add(l)
+        next.push(l)
+      }
+    }
+    for (const l of added) {
+      if (!seen.has(l)) {
+        seen.add(l)
+        next.push(l)
+      }
+    }
+    const key = JSON.stringify(next)
+    const group = groups.get(key)
+    if (group) {
+      group.ids.push(t.id)
+    } else {
+      groups.set(key, { ids: [t.id], labels: next })
+    }
+  }
+  return [...groups.values()]
+}
+
 interface TorrentsState {
   /** id → merged torrent object (as returned by RPC) */
   all: Record<number, Torrent>
@@ -581,6 +623,22 @@ export const useTorrentsStore = defineStore('torrents', {
     async setLabels(ids: number[], labels: string[]): Promise<void> {
       if (ids.length === 0) return
       await torrentSet(ids, { labels })
+      this.needFullRefresh = true
+      await this.refresh()
+    },
+
+    /** Apply differential label changes across selected torrents, preserving non-shared labels. */
+    async updateLabels(
+      ids: number[],
+      initialCommon: readonly string[],
+      finalLabels: readonly string[],
+    ): Promise<void> {
+      const targets = ids.map((id) => this.all[id]).filter((t): t is Torrent => Boolean(t))
+      if (targets.length === 0) return
+      const batches = computeLabelUpdates(targets, initialCommon, finalLabels)
+      for (const batch of batches) {
+        await torrentSet(batch.ids, { labels: batch.labels })
+      }
       this.needFullRefresh = true
       await this.refresh()
     },

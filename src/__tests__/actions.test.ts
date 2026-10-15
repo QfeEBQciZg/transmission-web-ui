@@ -11,7 +11,12 @@ import {
   torrentSet,
   torrentSetLocation,
 } from '../api/rpc'
-import { __resetPollingForTests, computeActionStates, useTorrentsStore } from '../stores/torrents'
+import {
+  __resetPollingForTests,
+  computeActionStates,
+  computeLabelUpdates,
+  useTorrentsStore,
+} from '../stores/torrents'
 import { makeStats, makeTorrent } from './helpers'
 
 vi.mock('../api/rpc', async (importOriginal) => {
@@ -186,6 +191,33 @@ describe('selection-driven actions', () => {
     torrentGetMock.mockClear()
     await store.setLabels([1, 2], ['hd', 'movies'])
     expect(torrentSetMock).toHaveBeenCalledWith([1, 2], { labels: ['hd', 'movies'] })
+    expect(torrentGetMock).toHaveBeenCalledWith(TORRENT_LIST_FIELDS)
+  })
+
+  it('updateLabels preserves non-common labels across multiple torrents and batches identical results', async () => {
+    expect(
+      computeLabelUpdates(
+        [
+          { id: 1, labels: ['x', 'y'] },
+          { id: 2, labels: ['x', 'z'] },
+          { id: 3, labels: ['x', 'y'] },
+        ],
+        ['x'],
+        ['w'],
+      ),
+    ).toEqual([
+      { ids: [1, 3], labels: ['y', 'w'] },
+      { ids: [2], labels: ['z', 'w'] },
+    ])
+
+    const store = await seed([
+      makeTorrent({ id: 1, labels: ['x', 'y'] }),
+      makeTorrent({ id: 2, labels: ['x', 'z'] }),
+    ])
+    torrentGetMock.mockClear()
+    await store.updateLabels([1, 2], ['x'], ['x', 'w'])
+    expect(torrentSetMock).toHaveBeenNthCalledWith(1, [1], { labels: ['x', 'y', 'w'] })
+    expect(torrentSetMock).toHaveBeenNthCalledWith(2, [2], { labels: ['x', 'z', 'w'] })
     expect(torrentGetMock).toHaveBeenCalledWith(TORRENT_LIST_FIELDS)
   })
 })

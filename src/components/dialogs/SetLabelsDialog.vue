@@ -5,8 +5,9 @@ import { ElMessage } from 'element-plus'
 import { useTorrentsStore } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
 
-/** Set native labels on the selected torrents (whole-array replace).
- *  Multi-selection initializes with the labels common to all selected. */
+/** Set native labels on the selected torrents (differential update).
+ *  Multi-selection initializes with the labels common to all selected
+ *  and only applies added/removed diffs so non-shared labels stay intact. */
 const { t } = useI18n()
 const torrents = useTorrentsStore()
 const ui = useUiStore()
@@ -14,6 +15,7 @@ const ui = useUiStore()
 const visible = ref(false)
 const submitting = ref(false)
 const ids = ref<number[]>([])
+const initialLabels = ref<string[]>([])
 const labels = ref<string[]>([])
 
 const labelOptions = computed(() => {
@@ -28,9 +30,11 @@ function open(): void {
   if (rows.length === 0) return
   ids.value = rows.map((r) => r.id)
   // Intersection of every selected torrent's labels.
-  labels.value = rows
+  const common = rows
     .map((r) => r.labels ?? [])
     .reduce((acc, cur) => acc.filter((l) => cur.includes(l)), rows[0].labels ?? [])
+  initialLabels.value = [...common]
+  labels.value = [...common]
   visible.value = true
 }
 
@@ -40,7 +44,7 @@ async function submit(): Promise<void> {
   if (ids.value.length === 0 || submitting.value) return
   submitting.value = true
   try {
-    await torrents.setLabels(ids.value, [...labels.value])
+    await torrents.updateLabels(ids.value, initialLabels.value, labels.value)
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
