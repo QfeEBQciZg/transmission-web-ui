@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { AnnounceState, type Torrent, type TrackerStat } from '../../api/types'
 import { torrentSet } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
@@ -15,9 +15,18 @@ const { t } = useI18n()
 const torrents = useTorrentsStore()
 
 const dialog = ref<InstanceType<typeof AddTrackerDialog>>()
+const tableRef = ref<TableInstance>()
 const selected = ref<TrackerStat[]>([])
 
 const stats = computed(() => props.torrent.tracker_stats ?? [])
+
+watch(
+  () => props.torrent.id,
+  () => {
+    tableRef.value?.clearSelection()
+    selected.value = []
+  },
+)
 
 function stateText(state: number): string {
   switch (state) {
@@ -47,6 +56,8 @@ async function applyList(newList: string): Promise<void> {
 function onDelete(): void {
   const urls = selected.value.map((s) => s.announce)
   if (urls.length === 0) return
+  tableRef.value?.clearSelection()
+  selected.value = []
   void applyList(removeTrackers(props.torrent.tracker_list ?? '', urls))
 }
 
@@ -79,13 +90,15 @@ function onDialogConfirm(payload: { mode: 'add' | 'edit'; oldUrl?: string; urls:
     </div>
 
     <el-table
+      ref="tableRef"
       :data="stats"
+      row-key="id"
       size="small"
       border
       height="200"
       @selection-change="(rows: TrackerStat[]) => (selected = rows)"
     >
-      <el-table-column type="selection" width="34" />
+      <el-table-column type="selection" width="34" reserve-selection />
       <el-table-column
         prop="announce"
         :label="t('trackers.announce')"

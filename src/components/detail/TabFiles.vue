@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { Check, Close } from '@element-plus/icons-vue'
 import type { Torrent } from '../../api/types'
 import { torrentSet } from '../../api/rpc'
@@ -62,7 +62,16 @@ const displayedRows = computed(() => {
   return fileRows.value.filter((r) => re.test(r.name))
 })
 
+const tableRef = ref<TableInstance>()
 const selected = ref<FileRow[]>([])
+
+watch(
+  () => props.torrent.id,
+  () => {
+    tableRef.value?.clearSelection()
+    selected.value = []
+  },
+)
 
 async function apply(params: Record<string, unknown>): Promise<void> {
   try {
@@ -134,13 +143,15 @@ function priorityText(p: number): string {
     </div>
 
     <el-table
+      ref="tableRef"
       :data="displayedRows"
+      row-key="index"
       size="small"
       border
       height="200"
       @selection-change="(rows: FileRow[]) => (selected = rows)"
     >
-      <el-table-column type="selection" width="34" />
+      <el-table-column type="selection" width="34" reserve-selection />
       <el-table-column prop="name" :label="t('files.name')" min-width="260" show-overflow-tooltip />
       <el-table-column :label="t('files.size')" width="90" align="right">
         <template #default="{ row }">{{ formatBytes(row.length) }}</template>
