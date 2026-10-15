@@ -46,7 +46,6 @@ export default {
     copyPath: 'Copy Path',
     search: 'Search torrents…',
     tools: 'More',
-    refresh: 'Refresh',
     settings: 'Settings',
     altSpeed: 'Alt Speed',
   },

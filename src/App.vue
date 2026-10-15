@@ -166,12 +166,6 @@ function onCommand(cmd: string): void {
     case 'copy-magnet':
       void copyMagnet()
       break
-    case 'refresh':
-      void run(() => {
-        torrents.needFullRefresh = true
-        return torrents.refresh()
-      })
-      break
   }
 }
 
