@@ -86,11 +86,16 @@ async function submit(): Promise<void> {
       ui.unhideDownloadDir(dir.value.trim())
     }
     if (setDefault.value && dir.value && dir.value !== session.downloadDir) {
-      await session.saveSession({ download_dir: dir.value })
+      try {
+        await session.saveSession({ download_dir: dir.value })
+      } catch (e) {
+        ElMessage.error(
+          t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }),
+        )
+      }
     }
     visible.value = false
-    torrents.needFullRefresh = true
-    await torrents.refresh()
+    await torrents.requestRefresh(true)
   } finally {
     submitting.value = false
   }

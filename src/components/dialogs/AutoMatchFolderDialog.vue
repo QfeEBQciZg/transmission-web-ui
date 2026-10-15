@@ -130,8 +130,7 @@ async function run(): Promise<void> {
     log.value.push(
       `— ${t('dialog.autoMatch.done', { matched: matchedCount.value, total: totalCount.value })}`,
     )
-    torrents.needFullRefresh = true
-    await torrents.refresh()
+    await torrents.requestRefresh(true)
   } finally {
     running.value = false
     currentTorrent.value = ''

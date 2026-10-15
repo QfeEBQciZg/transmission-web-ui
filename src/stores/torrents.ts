@@ -292,6 +292,7 @@ interface TorrentsState {
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollGen = 0
 let polling = false // reentrancy guard
+let pendingRefresh = false
 
 export const useTorrentsStore = defineStore('torrents', {
   state: (): TorrentsState => ({
@@ -415,58 +416,75 @@ export const useTorrentsStore = defineStore('torrents', {
      * unknown ids with a full field set; drops stale checked ids.
      */
     async refresh(): Promise<void> {
-      if (polling) return
+      if (polling) {
+        pendingRefresh = true
+        return
+      }
       polling = true
       try {
-        const session = useSessionStore()
-        try {
-          await session.refreshStats()
-          if (session.stats && session.stats.torrent_count !== Object.keys(this.all).length) {
-            this.needFullRefresh = true
+        do {
+          pendingRefresh = false
+          const session = useSessionStore()
+          try {
+            await session.refreshStats()
+            if (session.stats && session.stats.torrent_count !== Object.keys(this.all).length) {
+              this.needFullRefresh = true
+            }
+          } catch {
+            // A stats failure must not block the torrent refresh.
           }
-        } catch {
-          // A stats failure must not block the torrent refresh.
-        }
 
-        if (this.needFullRefresh) {
-          const resp = await torrentGet(TORRENT_LIST_FIELDS)
-          const next: Record<number, Torrent> = {}
-          for (const t of resp.torrents) next[t.id] = t
-          this.all = next
-          this.needFullRefresh = false
-          this.loaded = true
-          void session.refreshFreeSpace()
-        } else {
-          const resp = await torrentGet(TORRENT_LIST_FIELDS, 'recently_active')
-          for (const id of resp.removed ?? []) {
-            delete this.all[id]
-          }
-          const newIds: number[] = []
-          for (const t of resp.torrents) {
-            if (this.all[t.id]) {
-              Object.assign(this.all[t.id], t)
-            } else {
-              newIds.push(t.id)
+          if (this.needFullRefresh) {
+            const resp = await torrentGet(TORRENT_LIST_FIELDS)
+            const next: Record<number, Torrent> = {}
+            for (const t of resp.torrents) next[t.id] = t
+            this.all = next
+            this.needFullRefresh = false
+            this.loaded = true
+            void session.refreshFreeSpace()
+          } else {
+            const resp = await torrentGet(TORRENT_LIST_FIELDS, 'recently_active')
+            for (const id of resp.removed ?? []) {
+              delete this.all[id]
+            }
+            const newIds: number[] = []
+            for (const t of resp.torrents) {
+              if (this.all[t.id]) {
+                Object.assign(this.all[t.id], t)
+              } else {
+                newIds.push(t.id)
+              }
+            }
+            if (newIds.length > 0) {
+              const full = await torrentGet(TORRENT_LIST_FIELDS, newIds)
+              for (const t of full.torrents) this.all[t.id] = t
             }
           }
-          if (newIds.length > 0) {
-            const full = await torrentGet(TORRENT_LIST_FIELDS, newIds)
-            for (const t of full.torrents) this.all[t.id] = t
+          // Drop checked/selected ids that no longer exist on the daemon.
+          this.selectedIds = this.selectedIds.filter((id) => id in this.all)
+          if (this.selectedId != null && !(this.selectedId in this.all)) {
+            this.selectedId = null
           }
-        }
-        // Drop checked/selected ids that no longer exist on the daemon.
-        this.selectedIds = this.selectedIds.filter((id) => id in this.all)
-        if (this.selectedId != null && !(this.selectedId in this.all)) {
-          this.selectedId = null
-        }
-        this.lastPollError = ''
-        this.lastRefreshAt = Date.now()
+          this.lastPollError = ''
+          this.lastRefreshAt = Date.now()
+        } while (pendingRefresh)
       } catch (e) {
         // Surfaced in the status bar so a dead daemon/dev-proxy is visible.
         this.lastPollError = e instanceof Error ? e.message : String(e)
         throw e
       } finally {
         polling = false
+        pendingRefresh = false
+      }
+    },
+
+    /** Trigger a post-mutation refresh without failing the mutation if the refresh itself errors. */
+    async requestRefresh(full = false): Promise<void> {
+      if (full) this.needFullRefresh = true
+      try {
+        await this.refresh()
+      } catch {
+        // Refresh failure is surfaced via lastPollError; do not fail a succeeded mutation.
       }
     },
 
@@ -537,28 +555,28 @@ export const useTorrentsStore = defineStore('torrents', {
       const targets = ids ?? this.selectedIds
       if (targets.length === 0) return
       await torrentAction('torrent_start', targets)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async stop(ids?: number[]): Promise<void> {
       const targets = ids ?? this.selectedIds
       if (targets.length === 0) return
       await torrentAction('torrent_stop', targets)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async verify(ids?: number[]): Promise<void> {
       const targets = ids ?? this.selectedIds
       if (targets.length === 0) return
       await torrentAction('torrent_verify', targets)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async reannounce(ids?: number[]): Promise<void> {
       const targets = ids ?? this.selectedIds
       if (targets.length === 0) return
       await torrentAction('torrent_reannounce', targets)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async queueMove(direction: 'top' | 'up' | 'down' | 'bottom', ids?: number[]): Promise<void> {
@@ -566,24 +584,23 @@ export const useTorrentsStore = defineStore('torrents', {
       if (targets.length === 0) return
       const method = `queue_move_${direction}` as TorrentActionMethod
       await torrentAction(method, targets)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async startAll(): Promise<void> {
       await torrentAction('torrent_start')
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async stopAll(): Promise<void> {
       await torrentAction('torrent_stop')
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     async remove(ids: number[], deleteLocalData: boolean): Promise<void> {
       if (ids.length === 0) return
       await torrentRemove(ids, deleteLocalData)
-      this.needFullRefresh = true
-      await this.refresh()
+      await this.requestRefresh(true)
     },
 
     /** Rename a torrent's root path (path = current name). */
@@ -591,7 +608,7 @@ export const useTorrentsStore = defineStore('torrents', {
       const t = this.all[id]
       if (!t) return
       await torrentRenamePath(id, t.name, newName)
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     /** torrent_set_location (+ optional verify afterwards). */
@@ -605,8 +622,7 @@ export const useTorrentsStore = defineStore('torrents', {
       await torrentSetLocation(ids, dir, move)
       if (verifyAfter) await torrentAction('torrent_verify', ids)
       void useSessionStore().refreshFreeSpace(dir)
-      this.needFullRefresh = true
-      await this.refresh()
+      await this.requestRefresh(true)
     },
 
     /** Batch speed limits; limits are in KB/s, *Limited=false means unlimited. */
@@ -621,15 +637,14 @@ export const useTorrentsStore = defineStore('torrents', {
     ): Promise<void> {
       if (ids.length === 0) return
       await torrentSet(ids, { ...limits })
-      await this.refresh()
+      await this.requestRefresh()
     },
 
     /** Replace the native labels of the given torrents (whole-array write). */
     async setLabels(ids: number[], labels: string[]): Promise<void> {
       if (ids.length === 0) return
       await torrentSet(ids, { labels })
-      this.needFullRefresh = true
-      await this.refresh()
+      await this.requestRefresh(true)
     },
 
     /** Apply differential label changes across selected torrents, preserving non-shared labels. */
@@ -644,8 +659,7 @@ export const useTorrentsStore = defineStore('torrents', {
       for (const batch of batches) {
         await torrentSet(batch.ids, { labels: batch.labels })
       }
-      this.needFullRefresh = true
-      await this.refresh()
+      await this.requestRefresh(true)
     },
   },
 })
@@ -654,6 +668,7 @@ export const useTorrentsStore = defineStore('torrents', {
 export function __resetPollingForTests(): void {
   pollGen++
   polling = false
+  pendingRefresh = false
   if (pollTimer) {
     clearTimeout(pollTimer)
     pollTimer = null

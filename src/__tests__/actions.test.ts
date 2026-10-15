@@ -273,4 +273,40 @@ describe('selection & full-refresh bookkeeping', () => {
     expect(torrentGetMock).toHaveBeenCalledWith(TORRENT_LIST_FIELDS)
     expect(Object.keys(store.all)).toHaveLength(3)
   })
+
+  it('does not fail a succeeded mutation when the post-action refresh fails', async () => {
+    const store = await seed([makeTorrent({ id: 1 })])
+    torrentGetMock.mockRejectedValueOnce(new Error('poll timeout'))
+    await expect(store.remove([1], false)).resolves.toBeUndefined()
+    expect(torrentRemoveMock).toHaveBeenCalledWith([1], false)
+    expect(store.lastPollError).toBe('poll timeout')
+  })
+
+  it('queues a follow-up refresh when refresh is requested while another is in flight', async () => {
+    const store = await seed([makeTorrent({ id: 1, rate_download: 0 })])
+    let resolveInFlight!: (val: { torrents: Torrent[] }) => void
+    torrentGetMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInFlight = resolve
+        }),
+    )
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1, rate_download: 500 })],
+    })
+
+    // Start an in-flight refresh and wait until torrentGet is reached.
+    const first = store.refresh()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Trigger an action while the poll refresh is in flight.
+    await store.start([1])
+
+    // Finish the first refresh; the queued follow-up refresh must run automatically.
+    resolveInFlight({ torrents: [makeTorrent({ id: 1, rate_download: 100 })] })
+    await first
+
+    expect(store.all[1].rate_download).toBe(500)
+  })
 })
