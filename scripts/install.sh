@@ -221,18 +221,28 @@ resolve_source() {
     fi
   fi
 
+  local checksum_url=""
   if [ -z "$DOWNLOAD_URL" ]; then
     [ -n "$GITHUB_REPO" ] || die "GitHub repo not configured. Pass --repo or --url."
     local tag="${RELEASE_VERSION:-latest}"
+    local base_url
     if [ "$tag" = "latest" ]; then
-      DOWNLOAD_URL="https://github.com/$GITHUB_REPO/releases/latest/download/transmission-web-ui-dist.tar.gz"
+      base_url="https://github.com/$GITHUB_REPO/releases/latest/download"
     else
       case "$tag" in
         v*) ;;
         *) tag="v$tag" ;;
       esac
-      DOWNLOAD_URL="https://github.com/$GITHUB_REPO/releases/download/$tag/transmission-web-ui-dist.tar.gz"
+      base_url="https://github.com/$GITHUB_REPO/releases/download/$tag"
     fi
+    DOWNLOAD_URL="$base_url/transmission-web-ui-dist.tar.gz"
+    checksum_url="$base_url/sha256sums.txt"
+  else
+    case "${DOWNLOAD_URL##*/}" in
+      transmission-web-ui-dist.tar.gz | transmission-web-ui-dist.zip)
+        checksum_url="${DOWNLOAD_URL%/*}/sha256sums.txt"
+        ;;
+    esac
   fi
 
   if [ -n "$GH_PROXY" ]; then
@@ -241,17 +251,49 @@ resolve_source() {
       *) GH_PROXY="$GH_PROXY/" ;;
     esac
     DOWNLOAD_URL="${GH_PROXY}${DOWNLOAD_URL}"
+    if [ -n "$checksum_url" ]; then
+      checksum_url="${GH_PROXY}${checksum_url}"
+    fi
   fi
 
   TMP_DIR=$(mktemp -d /tmp/twui-install.XXXXXX)
+  local archive_name="${DOWNLOAD_URL##*/}"
+  archive_name="${archive_name%%\?*}"
+  [ -n "$archive_name" ] || archive_name="dist.archive"
+  local archive="$TMP_DIR/$archive_name"
+
   log "Downloading $DOWNLOAD_URL ..."
-  local archive="$TMP_DIR/dist.archive"
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL "$DOWNLOAD_URL" -o "$archive" || die "Download failed from $DOWNLOAD_URL"
   elif command -v wget >/dev/null 2>&1; then
     wget -q "$DOWNLOAD_URL" -O "$archive" || die "Download failed from $DOWNLOAD_URL"
   else
     die "Neither curl nor wget is available."
+  fi
+
+  if [ -n "$checksum_url" ]; then
+    local sums_file="$TMP_DIR/sha256sums.txt"
+    log "Verifying SHA-256 checksum from $checksum_url ..."
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL "$checksum_url" -o "$sums_file" || die "Failed to download checksums from $checksum_url"
+    else
+      wget -q "$checksum_url" -O "$sums_file" || die "Failed to download checksums from $checksum_url"
+    fi
+    local expected_hash actual_hash
+    expected_hash=$(awk -v f="$archive_name" '$2 == f || $2 == "*" f { print tolower($1); exit }' "$sums_file")
+    [ -n "$expected_hash" ] || die "Checksum entry for $archive_name not found in $checksum_url"
+    if command -v sha256sum >/dev/null 2>&1; then
+      actual_hash=$(sha256sum "$archive" | awk '{ print tolower($1) }')
+    elif command -v shasum >/dev/null 2>&1; then
+      actual_hash=$(shasum -a 256 "$archive" | awk '{ print tolower($1) }')
+    elif command -v openssl >/dev/null 2>&1; then
+      actual_hash=$(openssl dgst -sha256 "$archive" | awk '{ print tolower($NF) }')
+    else
+      die "No SHA-256 tool found (sha256sum, shasum, or openssl required to verify download)."
+    fi
+    [ "$actual_hash" = "$expected_hash" ] ||
+      die "SHA-256 checksum mismatch for $archive_name (expected $expected_hash, got $actual_hash)."
+    log "SHA-256 checksum verified."
   fi
 
   # Extract tar.gz or zip
