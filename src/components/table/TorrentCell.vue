@@ -14,7 +14,6 @@ import type { TorrentRow } from '../../stores/torrents'
 import ProgressBar from './ProgressBar.vue'
 import StatusIcon from './StatusIcon.vue'
 import LabelChips from './LabelChips.vue'
-import { IconError } from '../common/StatusSvgIcons'
 
 /** Per-column cell renderer for the torrent table. */
 const props = defineProps<{ colKey: string; row: TorrentRow }>()
@@ -51,14 +50,6 @@ const statusText = computed(() => t(`status.${statusKey(props.row.status)}`))
   <div v-if="colKey === 'name'" class="cell-name">
     <StatusIcon :row="row" />
     <span class="name-text">{{ row.name }}</span>
-    <el-tooltip
-      v-if="row.isError && row.error_string"
-      :content="row.error_string"
-      placement="top"
-      :show-after="300"
-    >
-      <el-icon class="name-error-badge"><IconError /></el-icon>
-    </el-tooltip>
   </div>
 
   <ProgressBar
@@ -104,12 +95,5 @@ const statusText = computed(() => t(`status.${statusKey(props.row.status)}`))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.name-error-badge {
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--el-color-danger, #f56c6c);
-  cursor: help;
 }
 </style>
