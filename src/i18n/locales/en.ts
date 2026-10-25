@@ -431,7 +431,7 @@ export default {
   },
   about: {
     title: 'About',
-    description: 'A modern web UI for Transmission 4.1+ (JSON-RPC 2.0).',
+    description: 'A modern web UI for Transmission.',
     version: 'Version',
     daemon: 'Daemon',
     originalUI: 'Open Original UI',

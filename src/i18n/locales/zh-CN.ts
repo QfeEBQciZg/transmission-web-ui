@@ -430,7 +430,7 @@ export default {
   },
   about: {
     title: '关于',
-    description: '为 Transmission 4.1+ 打造的现代 WebUI（JSON-RPC 2.0）。',
+    description: '为 Transmission 打造的现代 WebUI。',
     version: '版本',
     daemon: 'Daemon',
     originalUI: '打开原版界面',
