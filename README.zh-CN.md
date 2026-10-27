@@ -8,8 +8,7 @@
 
 ## 要求
 
-- **Transmission ≥ 4.1**（`rpc_version_semver ≥ 6.0.0`）。**不支持旧版 Transmission（含 4.0.x），不兼容经典 RPC 协议**。
-- 浏览器：现代桌面浏览器（暂未适配移动端）。
+- Transmission ≥ 4.1（`rpc_version_semver ≥ 6.0.0`）
 
 ## 安装
 

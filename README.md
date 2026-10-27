@@ -8,8 +8,7 @@ A modern web UI for **Transmission 4.1+**, designed as a replacement for the def
 
 ## Requirements
 
-- **Transmission ≥ 4.1** (`rpc_version_semver ≥ 6.0.0`). **Older Transmission versions (incl. 4.0.x) and the classic RPC protocol are not supported.**
-- A modern desktop browser (mobile layout is not currently supported).
+- Transmission ≥ 4.1 (`rpc_version_semver ≥ 6.0.0`)
 
 ## Installation
 
