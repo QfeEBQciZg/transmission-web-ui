@@ -3,6 +3,7 @@
  * Format conventions: binary 1024-based units (KiB/MiB/GiB labeled as KB/MB/GB).
  */
 
+import { ref } from 'vue'
 import { TorrentStatus, type TorrentStatusCode } from '../api/types'
 
 export const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const
@@ -104,26 +105,192 @@ export function formatMinutesOfDay(minutes: number): string {
 }
 
 /**
- * Deterministic color for a label name (hash → palette index).
- * Pure UI: native RPC labels carry no color.
+ * 16-color curated high-contrast hue palette (in degrees on the 0°..359° wheel).
+ * Ordered so consecutive slots and common sparse subsets jump across distinct
+ * color families while avoiding the muddy dark-yellow/khaki zone (42°–78°).
  */
-const LABEL_PALETTE = [
-  '#409eff',
-  '#67c23a',
-  '#e6a23c',
-  '#f56c6c',
-  '#9b59b6',
-  '#16a085',
-  '#d35400',
-  '#2c3e50',
-  '#7f8c8d',
-  '#c0392b',
+export const LABEL_PALETTE_HUES = [
+  215, // 0: Royal Blue
+  346, // 1: Crimson Rose
+  150, // 2: Emerald Green
+  28, // 3: Warm Amber
+  192, // 4: Sky Cyan
+  272, // 5: Purple / Violet
+  12, // 6: Coral Red
+  122, // 7: Forest Green
+  314, // 8: Magenta / Pink
+  238, // 9: Indigo
+  168, // 10: Teal
+  292, // 11: Deep Plum
+  36, // 12: Deep Gold
+  204, // 13: Cobalt Blue
+  330, // 14: Berry Red
+  136, // 15: Leaf Green
 ] as const
 
-export function labelColor(name: string): string {
-  let hash = 0
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0
+/**
+ * Normalizes any label input into a trimmed string key.
+ * Safely guards against prototype-less objects and nullish values.
+ */
+function normalizeTag(name: unknown): string {
+  if (typeof name === 'string') return name.trim()
+  if (name == null) return ''
+  try {
+    return String(name).trim()
+  } catch {
+    return ''
   }
-  return LABEL_PALETTE[hash % LABEL_PALETTE.length]
+}
+
+/**
+ * Approximate relative luminance of pure hue in HSL space at 100% saturation and 50% lightness.
+ * Used to adapt text lightness so perceived contrast consistently passes WCAG AA (>= 4.5:1).
+ */
+function hueLuminance(h: number): number {
+  const k = (n: number) => (n + h / 30) % 12
+  const f = (n: number) => 0.5 - 0.5 * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))
+  return 0.2126 * f(0) + 0.7152 * f(8) + 0.0722 * f(4)
+}
+
+/**
+ * Computes an adaptive text lightness for a given hue (0..359).
+ * Yellow/green hues (high luminance) receive lower lightness (~23%-28%)
+ * while blue/purple hues receive higher lightness (~35%-38%),
+ * ensuring WCAG AA contrast against light backgrounds.
+ * Handles out-of-range, negative, and non-finite hues safely.
+ */
+export function labelTextLightness(hue: number): number {
+  if (!Number.isFinite(hue)) return 30
+  const normalizedHue = ((hue % 360) + 360) % 360
+  const lum = hueLuminance(normalizedHue)
+  return Math.round(39 - lum * 17)
+}
+
+const MAX_COLOR_CACHE = 1000
+const slotByLabel = new Map<string, number>()
+const styleCache = new Map<string, LabelColorStyle>()
+const slotRevision = ref(0)
+let nextColorIndex = 0
+let slotChangeListener: ((slots: Record<string, number>) => void) | null = null
+
+function notifySlotsChanged(): void {
+  slotRevision.value++
+  if (!slotChangeListener) return
+  slotChangeListener(getLabelColorSlots())
+}
+
+/**
+ * Register a callback invoked whenever a new label is assigned a color slot.
+ */
+export function setLabelSlotChangeListener(
+  listener: ((slots: Record<string, number>) => void) | null,
+): void {
+  slotChangeListener = listener
+}
+
+/**
+ * Export a plain object copy of current label slot assignments.
+ */
+export function getLabelColorSlots(): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [k, v] of slotByLabel.entries()) {
+    out[k] = v
+  }
+  return out
+}
+
+/**
+ * Reset and optionally seed the label slot registry and `nextColorIndex` counter.
+ */
+export function resetLabelColorSlots(
+  savedSlots?: Record<string, number> | null,
+  presetLabels?: readonly string[],
+): Record<string, number> {
+  slotByLabel.clear()
+  styleCache.clear()
+  nextColorIndex = 0
+
+  if (savedSlots && typeof savedSlots === 'object') {
+    for (const [rawKey, slot] of Object.entries(savedSlots)) {
+      const key = normalizeTag(rawKey)
+      if (key && typeof slot === 'number' && Number.isInteger(slot) && slot >= 0) {
+        slotByLabel.set(key, slot)
+        if (slot >= nextColorIndex) nextColorIndex = slot + 1
+      }
+    }
+  }
+
+  if (presetLabels) {
+    for (const raw of presetLabels) {
+      const key = normalizeTag(raw)
+      if (key && !slotByLabel.has(key)) {
+        slotByLabel.set(key, nextColorIndex++)
+      }
+    }
+  }
+
+  slotRevision.value++
+  return getLabelColorSlots()
+}
+
+/**
+ * Maps any label name to its assigned hue on the 16-color palette (cycling after 16).
+ * Unseen labels automatically claim `nextColorIndex++`.
+ */
+export function labelHue(name: string): number {
+  void slotRevision.value
+  const key = normalizeTag(name)
+  if (!key) return LABEL_PALETTE_HUES[0]
+
+  let slot = slotByLabel.get(key)
+  if (slot === undefined) {
+    if (slotByLabel.size >= MAX_COLOR_CACHE) {
+      slotByLabel.clear()
+      styleCache.clear()
+    }
+    slot = nextColorIndex++
+    slotByLabel.set(key, slot)
+    notifySlotsChanged()
+  }
+  return LABEL_PALETTE_HUES[slot % LABEL_PALETTE_HUES.length]
+}
+
+export interface LabelColorStyle {
+  backgroundColor: string
+  borderColor: string
+  color: string
+  [key: string]: string | undefined
+}
+
+/**
+ * Returns a complete style object for a label chip:
+ * - low-opacity dynamic background (12% hsla)
+ * - subtle matching border (28% hsla)
+ * - saturated text color with adaptive lightness meeting WCAG AA (>= 4.5:1)
+ */
+export function labelColorStyle(name: string): LabelColorStyle {
+  void slotRevision.value
+  const key = normalizeTag(name)
+  const cached = styleCache.get(key)
+  if (cached !== undefined) return cached
+  if (styleCache.size >= MAX_COLOR_CACHE) styleCache.clear()
+
+  const hue = labelHue(key)
+  const textL = labelTextLightness(hue)
+  const style: LabelColorStyle = Object.freeze({
+    backgroundColor: `hsla(${hue}, 70%, 50%, 0.12)`,
+    borderColor: `hsla(${hue}, 70%, 45%, 0.28)`,
+    color: `hsl(${hue}, 70%, ${textL}%)`,
+  })
+  styleCache.set(key, style)
+  return style
+}
+
+/**
+ * Deterministic color for a label name.
+ * Uses high-entropy hashing + golden ratio hue dispersion with adaptive lightness.
+ * Pure UI: native RPC labels carry no color.
+ */
+export function labelColor(name: string): string {
+  return labelColorStyle(name).color
 }

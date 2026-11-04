@@ -7,7 +7,7 @@ import { blocklistUpdate, freeSpace, portTest } from '../../api/rpc'
 import { useSessionStore } from '../../stores/session'
 import { useTorrentsStore } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
-import { formatBytes, labelColor } from '../../utils/format'
+import { formatBytes, labelColorStyle } from '../../utils/format'
 import LabelChips from '../table/LabelChips.vue'
 import ImportConfigDialog from './ImportConfigDialog.vue'
 import ExportConfigDialog from './ExportConfigDialog.vue'
@@ -677,11 +677,7 @@ async function updateBlocklist(): Promise<void> {
                 :key="tag"
                 closable
                 class="preset-tag"
-                :style="{
-                  backgroundColor: labelColor(tag),
-                  color: '#fff',
-                  borderColor: 'transparent',
-                }"
+                :style="labelColorStyle(tag)"
                 @close="removePresetTag(tag)"
               >
                 {{ tag }}
@@ -832,12 +828,14 @@ async function updateBlocklist(): Promise<void> {
 }
 
 .preset-tag :deep(.el-tag__close) {
-  color: rgba(255, 255, 255, 0.85);
+  color: currentColor;
+  opacity: 0.7;
 }
 
 .preset-tag :deep(.el-tag__close:hover) {
-  color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.25);
+  color: currentColor;
+  opacity: 1;
+  background-color: rgba(0, 0, 0, 0.08);
 }
 
 .new-tag-input {

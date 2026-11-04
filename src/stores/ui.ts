@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { resetLabelColorSlots, setLabelSlotChangeListener } from '../utils/format'
 
 /**
  * UI preferences persisted to localStorage.
@@ -26,6 +27,8 @@ export interface UiPrefs {
   folderDictionary: string[]
   /** Preset label tags for add/set label autocomplete */
   presetLabels: string[]
+  /** Persistent label -> color slot index mapping */
+  labelColorSlots: Record<string, number>
   /** Download directories explicitly hidden/removed from autocomplete suggestions */
   hiddenDownloadDirs: string[]
   sidebarCollapsed: boolean
@@ -85,7 +88,24 @@ export function normalizeColumns(cfg?: Partial<ColumnConfig> | null): ColumnConf
   return { order, hidden, widths }
 }
 
+const DEFAULT_PRESET_LABELS = ['Movies', 'TV', 'Music', 'Software', 'Games']
+
+function defaultLabelColorSlots(
+  presets: readonly string[] = DEFAULT_PRESET_LABELS,
+): Record<string, number> {
+  const out: Record<string, number> = {}
+  let idx = 0
+  for (const raw of presets) {
+    const k = raw.trim()
+    if (k && !(k in out)) {
+      out[k] = idx++
+    }
+  }
+  return out
+}
+
 function defaults(): UiPrefs {
+  const presetLabels = [...DEFAULT_PRESET_LABELS]
   return {
     locale: 'zh-CN',
     autoRefresh: true,
@@ -93,7 +113,8 @@ function defaults(): UiPrefs {
     pageSize: 50,
     columns: normalizeColumns(DEFAULT_COLUMNS),
     folderDictionary: [],
-    presetLabels: ['Movies', 'TV', 'Music', 'Software', 'Games'],
+    presetLabels,
+    labelColorSlots: defaultLabelColorSlots(presetLabels),
     hiddenDownloadDirs: [],
     sidebarCollapsed: false,
   }
@@ -101,27 +122,55 @@ function defaults(): UiPrefs {
 
 function load(): UiPrefs {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return defaults()
+    const raw =
+      typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage.getItem(STORAGE_KEY)
+        : null
+    if (!raw) {
+      const d = defaults()
+      d.labelColorSlots = resetLabelColorSlots(d.labelColorSlots, d.presetLabels)
+      return d
+    }
     const parsed = JSON.parse(raw) as Partial<UiPrefs>
+    const presetLabels = Array.isArray(parsed.presetLabels)
+      ? parsed.presetLabels.filter((s): s is string => typeof s === 'string')
+      : defaults().presetLabels
+    const labelColorSlots = resetLabelColorSlots(
+      parsed.labelColorSlots && typeof parsed.labelColorSlots === 'object'
+        ? parsed.labelColorSlots
+        : null,
+      presetLabels,
+    )
     return {
       ...defaults(),
       ...parsed,
       columns: normalizeColumns(parsed.columns),
-      presetLabels: Array.isArray(parsed.presetLabels)
-        ? parsed.presetLabels.filter((s): s is string => typeof s === 'string')
-        : defaults().presetLabels,
+      presetLabels,
+      labelColorSlots,
       hiddenDownloadDirs: Array.isArray(parsed.hiddenDownloadDirs)
         ? parsed.hiddenDownloadDirs.filter((s): s is string => typeof s === 'string')
         : [],
     }
   } catch {
-    return defaults()
+    const d = defaults()
+    d.labelColorSlots = resetLabelColorSlots(d.labelColorSlots, d.presetLabels)
+    return d
   }
 }
 
 export const useUiStore = defineStore('ui', {
-  state: (): UiPrefs => load(),
+  state: (): UiPrefs => {
+    const s = load()
+    setLabelSlotChangeListener((slots) => {
+      s.labelColorSlots = slots
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
+      } catch {
+        // Ignore storage quota errors
+      }
+    })
+    return s
+  },
 
   actions: {
     persist(): void {
@@ -133,23 +182,31 @@ export const useUiStore = defineStore('ui', {
         columns,
         folderDictionary,
         presetLabels,
+        labelColorSlots,
         hiddenDownloadDirs,
         sidebarCollapsed,
       } = this.$state
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          locale,
-          autoRefresh,
-          refreshIntervalMs,
-          pageSize,
-          columns,
-          folderDictionary,
-          presetLabels,
-          hiddenDownloadDirs,
-          sidebarCollapsed,
-        }),
-      )
+      try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              locale,
+              autoRefresh,
+              refreshIntervalMs,
+              pageSize,
+              columns,
+              folderDictionary,
+              presetLabels,
+              labelColorSlots,
+              hiddenDownloadDirs,
+              sidebarCollapsed,
+            }),
+          )
+        }
+      } catch {
+        // Ignore storage errors in non-browser or quota-exceeded environments
+      }
     },
 
     setLocale(locale: 'zh-CN' | 'en'): void {
@@ -193,6 +250,7 @@ export const useUiStore = defineStore('ui', {
 
     setPresetLabels(labels: string[]): void {
       this.presetLabels = labels
+      this.labelColorSlots = resetLabelColorSlots(this.labelColorSlots, this.presetLabels)
       this.persist()
     },
 
@@ -223,7 +281,9 @@ export const useUiStore = defineStore('ui', {
 
     /** Reset all UI preferences to defaults (settings dialog "Restore Defaults"). */
     resetToDefaults(): void {
-      this.$state = defaults()
+      const next = defaults()
+      next.labelColorSlots = resetLabelColorSlots(next.labelColorSlots, next.presetLabels)
+      this.$state = next
       this.persist()
     },
 
@@ -237,6 +297,7 @@ export const useUiStore = defineStore('ui', {
         columns,
         folderDictionary,
         presetLabels,
+        labelColorSlots,
         hiddenDownloadDirs,
         sidebarCollapsed,
       } = this.$state
@@ -252,6 +313,7 @@ export const useUiStore = defineStore('ui', {
             columns,
             folderDictionary,
             presetLabels,
+            labelColorSlots,
             hiddenDownloadDirs,
             sidebarCollapsed,
           },
@@ -290,6 +352,9 @@ export const useUiStore = defineStore('ui', {
       if (Array.isArray(p.presetLabels)) {
         next.presetLabels = p.presetLabels.filter((s): s is string => typeof s === 'string')
       }
+      const rawSlots =
+        p.labelColorSlots && typeof p.labelColorSlots === 'object' ? p.labelColorSlots : null
+      next.labelColorSlots = resetLabelColorSlots(rawSlots, next.presetLabels)
       if (Array.isArray(p.hiddenDownloadDirs)) {
         next.hiddenDownloadDirs = p.hiddenDownloadDirs.filter(
           (d): d is string => typeof d === 'string',
