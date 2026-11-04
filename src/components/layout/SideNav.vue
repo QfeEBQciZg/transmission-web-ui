@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Expand, Files, Fold, Folder, Guide, PriceTag, Search } from '@element-plus/icons-vue'
+import { Expand, Files, Fold, Folder, Guide, Search } from '@element-plus/icons-vue'
 import { useTorrentsStore, type FolderNode, type NavFilter } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
-import { labelColor } from '../../utils/format'
+import { getLabelIcon } from '../common/LabelSvgIcons'
 import {
   IconActive,
   IconCheck,
@@ -25,7 +25,6 @@ interface NavNode {
   icon: Component
   filter: NavFilter
   count: number
-  color?: string
 }
 
 /** Status group, plus the transient search node. */
@@ -109,10 +108,9 @@ const labelNodes = computed<NavNode[]>(() =>
   torrents.labelCounts.map(({ name, count }) => ({
     key: `label:${name}`,
     label: name,
-    icon: PriceTag,
+    icon: getLabelIcon(name),
     filter: { type: 'label', value: name },
     count,
-    color: labelColor(name),
   })),
 )
 
@@ -244,7 +242,7 @@ function onFilterClick(filter: NavFilter): void {
           :title="n.label"
           @click="onFilterClick(n.filter)"
         >
-          <span class="dot" :style="{ backgroundColor: n.color }" />
+          <el-icon><component :is="n.icon" /></el-icon>
           <span class="label">{{ n.label }}</span>
           <span class="count">{{ n.count }}</span>
         </div>
@@ -322,12 +320,5 @@ function onFilterClick(filter: NavFilter): void {
   font-size: 10px;
   color: var(--twui-text-secondary);
   text-align: center;
-}
-
-.dot {
-  width: 10px;
-  height: 10px;
-  flex: none;
-  border-radius: 50%;
 }
 </style>
