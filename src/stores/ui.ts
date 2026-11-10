@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
+import { DEFAULT_LOCALE, SUPPORT_LOCALES, type SupportLocale } from '../i18n'
 import { resetLabelColorSlots, setLabelSlotChangeListener } from '../utils/format'
 
 /**
  * UI preferences persisted to localStorage.
- * Everything under one key so it can be exported/imported later.
+ * Everything under one key so it can be exported/imported atomically.
  */
 
 const STORAGE_KEY = 'transmission-web-ui'
@@ -18,7 +19,7 @@ export interface ColumnConfig {
 }
 
 export interface UiPrefs {
-  locale: 'zh-CN' | 'en'
+  locale: SupportLocale
   autoRefresh: boolean
   refreshIntervalMs: number
   pageSize: number
@@ -32,6 +33,8 @@ export interface UiPrefs {
   /** Download directories explicitly hidden/removed from autocomplete suggestions */
   hiddenDownloadDirs: string[]
   sidebarCollapsed: boolean
+  /** Opt-in: query ipwho.is & load flagcdn.com icons in Peers tab (default false for privacy) */
+  showPeerFlags: boolean
 }
 
 const DEFAULT_COLUMNS: ColumnConfig = {
@@ -80,7 +83,7 @@ export function normalizeColumns(cfg?: Partial<ColumnConfig> | null): ColumnConf
   }
   const hidden = strings(cfg?.hidden, DEFAULT_COLUMNS.hidden).filter((k) => k !== PINNED_COLUMN)
   const widths: Record<string, number> = {}
-  if (cfg?.widths && typeof cfg.widths === 'object') {
+  if (cfg?.widths && typeof cfg.widths === 'object' && !Array.isArray(cfg.widths)) {
     for (const [k, w] of Object.entries(cfg.widths)) {
       if (typeof w === 'number' && Number.isFinite(w) && w > 0) widths[k] = w
     }
@@ -107,7 +110,7 @@ function defaultLabelColorSlots(
 function defaults(): UiPrefs {
   const presetLabels = [...DEFAULT_PRESET_LABELS]
   return {
-    locale: 'zh-CN',
+    locale: DEFAULT_LOCALE,
     autoRefresh: true,
     refreshIntervalMs: 5000,
     pageSize: 50,
@@ -117,7 +120,79 @@ function defaults(): UiPrefs {
     labelColorSlots: defaultLabelColorSlots(presetLabels),
     hiddenDownloadDirs: [],
     sidebarCollapsed: false,
+    showPeerFlags: false,
   }
+}
+
+function isSupportedLocale(v: unknown): v is SupportLocale {
+  return typeof v === 'string' && (SUPPORT_LOCALES as readonly string[]).includes(v)
+}
+
+/** Extract a clean serializable `UiPrefs` snapshot (single source of truth for keys). */
+export function pickPrefs(state: UiPrefs): UiPrefs {
+  return {
+    locale: state.locale,
+    autoRefresh: state.autoRefresh,
+    refreshIntervalMs: state.refreshIntervalMs,
+    pageSize: state.pageSize,
+    columns: {
+      order: [...state.columns.order],
+      hidden: [...state.columns.hidden],
+      widths: { ...state.columns.widths },
+    },
+    folderDictionary: [...state.folderDictionary],
+    presetLabels: [...state.presetLabels],
+    labelColorSlots: { ...state.labelColorSlots },
+    hiddenDownloadDirs: [...state.hiddenDownloadDirs],
+    sidebarCollapsed: state.sidebarCollapsed,
+    showPeerFlags: state.showPeerFlags,
+  }
+}
+
+/**
+ * Validate and normalize an untrusted preference object (from `localStorage` or JSON import).
+ * Unknown keys and out-of-range/wrong-typed values are discarded safely.
+ */
+export function sanitizePrefs(raw: unknown): UiPrefs {
+  const next = defaults()
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    next.labelColorSlots = resetLabelColorSlots(next.labelColorSlots, next.presetLabels)
+    return next
+  }
+
+  const p = raw as Record<string, unknown>
+  if (isSupportedLocale(p.locale)) next.locale = p.locale
+  if (typeof p.autoRefresh === 'boolean') next.autoRefresh = p.autoRefresh
+  if (
+    typeof p.refreshIntervalMs === 'number' &&
+    Number.isFinite(p.refreshIntervalMs) &&
+    p.refreshIntervalMs >= 3000
+  ) {
+    next.refreshIntervalMs = p.refreshIntervalMs
+  }
+  if (typeof p.pageSize === 'number' && Number.isFinite(p.pageSize) && p.pageSize >= 0) {
+    next.pageSize = Math.floor(p.pageSize)
+  }
+  if (p.columns && typeof p.columns === 'object' && !Array.isArray(p.columns)) {
+    next.columns = normalizeColumns(p.columns as Partial<ColumnConfig>)
+  }
+  if (Array.isArray(p.folderDictionary)) {
+    next.folderDictionary = p.folderDictionary.filter((d): d is string => typeof d === 'string')
+  }
+  if (Array.isArray(p.presetLabels)) {
+    next.presetLabels = p.presetLabels.filter((s): s is string => typeof s === 'string')
+  }
+  const rawSlots =
+    p.labelColorSlots && typeof p.labelColorSlots === 'object' && !Array.isArray(p.labelColorSlots)
+      ? (p.labelColorSlots as Record<string, number>)
+      : null
+  next.labelColorSlots = resetLabelColorSlots(rawSlots, next.presetLabels)
+  if (Array.isArray(p.hiddenDownloadDirs)) {
+    next.hiddenDownloadDirs = p.hiddenDownloadDirs.filter((d): d is string => typeof d === 'string')
+  }
+  if (typeof p.sidebarCollapsed === 'boolean') next.sidebarCollapsed = p.sidebarCollapsed
+  if (typeof p.showPeerFlags === 'boolean') next.showPeerFlags = p.showPeerFlags
+  return next
 }
 
 function load(): UiPrefs {
@@ -126,102 +201,59 @@ function load(): UiPrefs {
       typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
         ? localStorage.getItem(STORAGE_KEY)
         : null
-    if (!raw) {
-      const d = defaults()
-      d.labelColorSlots = resetLabelColorSlots(d.labelColorSlots, d.presetLabels)
-      return d
-    }
-    const parsed = JSON.parse(raw) as Partial<UiPrefs>
-    const presetLabels = Array.isArray(parsed.presetLabels)
-      ? parsed.presetLabels.filter((s): s is string => typeof s === 'string')
-      : defaults().presetLabels
-    const labelColorSlots = resetLabelColorSlots(
-      parsed.labelColorSlots && typeof parsed.labelColorSlots === 'object'
-        ? parsed.labelColorSlots
-        : null,
-      presetLabels,
-    )
-    return {
-      ...defaults(),
-      ...parsed,
-      columns: normalizeColumns(parsed.columns),
-      presetLabels,
-      labelColorSlots,
-      hiddenDownloadDirs: Array.isArray(parsed.hiddenDownloadDirs)
-        ? parsed.hiddenDownloadDirs.filter((s): s is string => typeof s === 'string')
-        : [],
-    }
+    if (!raw) return sanitizePrefs(null)
+    return sanitizePrefs(JSON.parse(raw))
   } catch {
-    const d = defaults()
-    d.labelColorSlots = resetLabelColorSlots(d.labelColorSlots, d.presetLabels)
-    return d
+    return sanitizePrefs(null)
   }
 }
 
 export const useUiStore = defineStore('ui', {
   state: (): UiPrefs => {
-    const s = load()
+    const initial = load()
     setLabelSlotChangeListener((slots) => {
-      s.labelColorSlots = slots
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
+        const store = useUiStore()
+        store.labelColorSlots = slots
+        store.persist()
       } catch {
-        // Ignore storage quota errors
+        // Ignore when no active Pinia instance exists (e.g. standalone unit tests).
       }
     })
-    return s
+    return initial
   },
 
   actions: {
     persist(): void {
-      const {
-        locale,
-        autoRefresh,
-        refreshIntervalMs,
-        pageSize,
-        columns,
-        folderDictionary,
-        presetLabels,
-        labelColorSlots,
-        hiddenDownloadDirs,
-        sidebarCollapsed,
-      } = this.$state
       try {
         if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({
-              locale,
-              autoRefresh,
-              refreshIntervalMs,
-              pageSize,
-              columns,
-              folderDictionary,
-              presetLabels,
-              labelColorSlots,
-              hiddenDownloadDirs,
-              sidebarCollapsed,
-            }),
-          )
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(pickPrefs(this.$state)))
         }
       } catch {
-        // Ignore storage errors in non-browser or quota-exceeded environments
+        // Ignore storage errors in non-browser, private-browsing, or quota-exceeded environments.
       }
     },
 
-    setLocale(locale: 'zh-CN' | 'en'): void {
+    setLocale(locale: SupportLocale): void {
       this.locale = locale
       this.persist()
     },
 
     setAutoRefresh(enabled: boolean, intervalMs?: number): void {
       this.autoRefresh = enabled
-      if (intervalMs && intervalMs >= 3000) this.refreshIntervalMs = intervalMs
+      if (intervalMs !== undefined && Number.isFinite(intervalMs) && intervalMs >= 3000) {
+        this.refreshIntervalMs = intervalMs
+      }
       this.persist()
     },
 
     setPageSize(size: number): void {
       this.pageSize = size
+      this.persist()
+    },
+
+    setShowPeerFlags(enabled: boolean): void {
+      this.showPeerFlags = enabled
       this.persist()
     },
 
@@ -281,42 +313,17 @@ export const useUiStore = defineStore('ui', {
 
     /** Reset all UI preferences to defaults (settings dialog "Restore Defaults"). */
     resetToDefaults(): void {
-      const next = defaults()
-      next.labelColorSlots = resetLabelColorSlots(next.labelColorSlots, next.presetLabels)
-      this.$state = next
+      this.$state = sanitizePrefs(null)
       this.persist()
     },
 
     /** Export the UI preferences as a JSON string (config export). */
     exportConfig(): string {
-      const {
-        locale,
-        autoRefresh,
-        refreshIntervalMs,
-        pageSize,
-        columns,
-        folderDictionary,
-        presetLabels,
-        labelColorSlots,
-        hiddenDownloadDirs,
-        sidebarCollapsed,
-      } = this.$state
       return JSON.stringify(
         {
           app: 'transmission-web-ui',
           version: 1,
-          prefs: {
-            locale,
-            autoRefresh,
-            refreshIntervalMs,
-            pageSize,
-            columns,
-            folderDictionary,
-            presetLabels,
-            labelColorSlots,
-            hiddenDownloadDirs,
-            sidebarCollapsed,
-          },
+          prefs: pickPrefs(this.$state),
         },
         null,
         2,
@@ -335,33 +342,10 @@ export const useUiStore = defineStore('ui', {
         return 'invalid JSON'
       }
       const prefs = (parsed as { prefs?: unknown })?.prefs
-      if (typeof prefs !== 'object' || prefs === null) return 'missing "prefs" object'
-      const p = prefs as Partial<UiPrefs>
-      const next = defaults()
-      if (p.locale === 'zh-CN' || p.locale === 'en') next.locale = p.locale
-      if (typeof p.autoRefresh === 'boolean') next.autoRefresh = p.autoRefresh
-      if (typeof p.refreshIntervalMs === 'number' && p.refreshIntervalMs >= 3000)
-        next.refreshIntervalMs = p.refreshIntervalMs
-      if (typeof p.pageSize === 'number' && p.pageSize >= 0) next.pageSize = p.pageSize
-      if (p.columns && Array.isArray(p.columns.order) && Array.isArray(p.columns.hidden)) {
-        next.columns = normalizeColumns(p.columns)
+      if (typeof prefs !== 'object' || prefs === null || Array.isArray(prefs)) {
+        return 'missing "prefs" object'
       }
-      if (Array.isArray(p.folderDictionary)) {
-        next.folderDictionary = p.folderDictionary.filter((d): d is string => typeof d === 'string')
-      }
-      if (Array.isArray(p.presetLabels)) {
-        next.presetLabels = p.presetLabels.filter((s): s is string => typeof s === 'string')
-      }
-      const rawSlots =
-        p.labelColorSlots && typeof p.labelColorSlots === 'object' ? p.labelColorSlots : null
-      next.labelColorSlots = resetLabelColorSlots(rawSlots, next.presetLabels)
-      if (Array.isArray(p.hiddenDownloadDirs)) {
-        next.hiddenDownloadDirs = p.hiddenDownloadDirs.filter(
-          (d): d is string => typeof d === 'string',
-        )
-      }
-      if (typeof p.sidebarCollapsed === 'boolean') next.sidebarCollapsed = p.sidebarCollapsed
-      this.$state = next
+      this.$state = sanitizePrefs(prefs)
       this.persist()
       return ''
     },

@@ -8,7 +8,8 @@ import {
   sessionSet,
   sessionStats,
 } from '../api/rpc'
-import type { FreeSpace, SessionConfig, SessionStats } from '../api/types'
+import type { FreeSpace, SessionConfig, SessionSetParams, SessionStats } from '../api/types'
+import { getErrorMessage } from '../utils/error'
 
 interface SessionState {
   session: SessionConfig | null
@@ -19,7 +20,6 @@ interface SessionState {
   connected: boolean
   /** Last connection/RPC error message, '' when healthy */
   lastError: string
-  initialized: boolean
 }
 
 export const useSessionStore = defineStore('session', {
@@ -30,7 +30,6 @@ export const useSessionStore = defineStore('session', {
     rpcVersionSemver: '',
     connected: false,
     lastError: '',
-    initialized: false,
   }),
 
   getters: {
@@ -58,17 +57,15 @@ export const useSessionStore = defineStore('session', {
         this.rpcVersionSemver = this.session.rpc_version_semver || getHandshakeRpcVersion()
         this.connected = true
         this.lastError = ''
-        this.initialized = true
         if (this.supported) {
           await Promise.all([this.refreshStats(), this.refreshFreeSpace()])
         }
-        // eslint-disable-next-line no-console
         console.info(
           `[rpc] connected: Transmission ${this.session.version}, rpc ${this.rpcVersionSemver}`,
         )
       } catch (e) {
         this.connected = false
-        this.lastError = e instanceof Error ? e.message : String(e)
+        this.lastError = getErrorMessage(e)
         throw e
       }
     },
@@ -92,11 +89,14 @@ export const useSessionStore = defineStore('session', {
     },
 
     /** session_set with only the keys that actually changed. */
-    async saveSession(next: Partial<SessionConfig>): Promise<void> {
-      const diff: Record<string, unknown> = {}
-      const current = (this.session ?? {}) as Record<string, unknown>
-      for (const [key, value] of Object.entries(next)) {
-        if (current[key] !== value) diff[key] = value
+    async saveSession(next: SessionSetParams): Promise<void> {
+      const diff: SessionSetParams = {}
+      const current = this.session
+      for (const key of Object.keys(next) as Array<keyof SessionSetParams>) {
+        const value = next[key]
+        if (value !== undefined && (!current || current[key] !== value)) {
+          ;(diff as Record<string, unknown>)[key] = value
+        }
       }
       if (Object.keys(diff).length === 0) return
       await sessionSet(diff)

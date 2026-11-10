@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useUiStore } from '../stores/ui'
+import { pickPrefs, sanitizePrefs, useUiStore } from '../stores/ui'
+import { labelHue } from '../utils/format'
 
 /** In-memory localStorage stub (tests run in the node environment). */
 function makeLocalStorage(): Storage {
@@ -23,11 +24,14 @@ beforeEach(() => {
 })
 
 describe('ui store config export/import/reset', () => {
-  it('export → reset → import restores the preferences', () => {
+  it('export → reset → import restores the preferences including showPeerFlags', () => {
     const ui = useUiStore()
+    expect(ui.showPeerFlags).toBe(false)
+
     ui.setLocale('en')
     ui.setPageSize(100)
     ui.setFolderDictionary(['/data/movies', '/data/tv'])
+    ui.setShowPeerFlags(true)
 
     const exported = ui.exportConfig()
     expect(JSON.parse(exported).app).toBe('transmission-web-ui')
@@ -36,11 +40,13 @@ describe('ui store config export/import/reset', () => {
     expect(ui.locale).toBe('zh-CN')
     expect(ui.pageSize).toBe(50)
     expect(ui.folderDictionary).toEqual([])
+    expect(ui.showPeerFlags).toBe(false)
 
     expect(ui.importConfig(exported)).toBe('')
     expect(ui.locale).toBe('en')
     expect(ui.pageSize).toBe(100)
     expect(ui.folderDictionary).toEqual(['/data/movies', '/data/tv'])
+    expect(ui.showPeerFlags).toBe(true)
   })
 
   it('rejects invalid JSON and missing prefs', () => {
@@ -64,6 +70,53 @@ describe('ui store config export/import/reset', () => {
     expect(ui.pageSize).toBe(50)
     expect(ui.refreshIntervalMs).toBe(5000)
     expect(ui.autoRefresh).toBe(false)
+  })
+
+  it('sanitizes malformed localStorage payloads and strips unknown keys', () => {
+    localStorage.setItem(
+      'transmission-web-ui',
+      JSON.stringify({
+        locale: 'de',
+        refreshIntervalMs: 0,
+        pageSize: 25.8,
+        folderDictionary: ['/ok', 123, null],
+        presetLabels: 'not-an-array',
+        hiddenDownloadDirs: [42, '/hidden'],
+        showPeerFlags: 'yes',
+        injectedUnknownKey: 'evil',
+      }),
+    )
+    const ui = useUiStore()
+    expect(ui.locale).toBe('zh-CN')
+    expect(ui.refreshIntervalMs).toBe(5000)
+    expect(ui.pageSize).toBe(25)
+    expect(ui.folderDictionary).toEqual(['/ok'])
+    expect(ui.presetLabels).toEqual(['Movies', 'TV', 'Music', 'Software', 'Games'])
+    expect(ui.hiddenDownloadDirs).toEqual(['/hidden'])
+    expect(ui.showPeerFlags).toBe(false)
+    expect('injectedUnknownKey' in pickPrefs(ui.$state)).toBe(false)
+    expect(
+      'injectedUnknownKey' in
+        sanitizePrefs({ injectedUnknownKey: 1, refreshIntervalMs: Number.POSITIVE_INFINITY }),
+    ).toBe(false)
+  })
+
+  it('survives localStorage quota errors without throwing', () => {
+    const ui = useUiStore()
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError')
+    })
+    expect(() => ui.setPageSize(200)).not.toThrow()
+    expect(ui.pageSize).toBe(200)
+  })
+
+  it('reactively updates and persists labelColorSlots when labelHue allocates a new label', () => {
+    const ui = useUiStore()
+    expect(ui.labelColorSlots.CustomTag).toBeUndefined()
+    labelHue('CustomTag')
+    expect(typeof ui.labelColorSlots.CustomTag).toBe('number')
+    const persisted = JSON.parse(localStorage.getItem('transmission-web-ui') as string)
+    expect(persisted.labelColorSlots.CustomTag).toBe(ui.labelColorSlots.CustomTag)
   })
 
   it('persists changes to localStorage under one key', () => {

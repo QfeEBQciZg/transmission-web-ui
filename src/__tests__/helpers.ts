@@ -1,4 +1,10 @@
-import { TorrentStatus, type SessionStats, type Torrent, type TrackerStat } from '../api/types'
+import {
+  TorrentStatus,
+  type SessionConfig,
+  type SessionStats,
+  type Torrent,
+  type TrackerStat,
+} from '../api/types'
 
 /** Shared test fixtures for the store tests. */
 
@@ -83,5 +89,56 @@ export function makeStats(torrentCount: number): SessionStats {
     upload_speed: 0,
     cumulative_stats: { ...block },
     current_stats: { ...block },
+  }
+}
+
+export function makeSessionConfig(partial: Partial<SessionConfig> = {}): SessionConfig {
+  return {
+    version: '4.1.0 (abc123)',
+    rpc_version_semver: '6.0.0',
+    config_dir: '/etc/transmission-daemon',
+    download_dir: '/downloads',
+    incomplete_dir: '/downloads/incomplete',
+    incomplete_dir_enabled: false,
+    rename_partial_files: true,
+    start_added_torrents: true,
+    cache_size_mib: 4,
+    script_torrent_done_enabled: false,
+    script_torrent_done_filename: '',
+    alt_speed_enabled: false,
+    alt_speed_down: 50,
+    alt_speed_up: 50,
+    alt_speed_time_enabled: false,
+    alt_speed_time_begin: 540,
+    alt_speed_time_end: 1020,
+    alt_speed_time_day: 127,
+    speed_limit_down: 100,
+    speed_limit_down_enabled: false,
+    speed_limit_up: 100,
+    speed_limit_up_enabled: false,
+    peer_limit_global: 200,
+    peer_limit_per_torrent: 50,
+    peer_port: 51413,
+    peer_port_random_on_start: false,
+    port_forwarding_enabled: true,
+    encryption: 'preferred',
+    utp_enabled: true,
+    dht_enabled: true,
+    lpd_enabled: false,
+    pex_enabled: true,
+    blocklist_enabled: false,
+    blocklist_url: '',
+    blocklist_size: 0,
+    download_queue_enabled: true,
+    download_queue_size: 5,
+    seed_queue_enabled: false,
+    seed_queue_size: 10,
+    queue_stalled_enabled: true,
+    queue_stalled_minutes: 30,
+    seed_ratio_limit: 2,
+    seed_ratio_limited: false,
+    idle_seeding_limit: 30,
+    idle_seeding_limit_enabled: false,
+    ...partial,
   }
 }
