@@ -3,8 +3,9 @@ import { reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import type { Torrent } from '../../api/types'
-import { torrentSet } from '../../api/rpc'
+import { DETAIL_OPTIONS_FIELDS, torrentSet } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
+import { getErrorMessage } from '../../utils/error'
 
 /** Options tab: per-torrent speed limits, seed ratio / idle rules, peer limit. */
 const props = defineProps<{ torrent: Torrent }>()
@@ -52,7 +53,18 @@ watch(
   { immediate: true },
 )
 watch(
-  () => [props.torrent.download_limited, props.torrent.seed_ratio_mode, props.torrent.peer_limit],
+  () => [
+    props.torrent.honors_session_limits,
+    props.torrent.download_limited,
+    props.torrent.download_limit,
+    props.torrent.upload_limited,
+    props.torrent.upload_limit,
+    props.torrent.seed_ratio_mode,
+    props.torrent.seed_ratio_limit,
+    props.torrent.seed_idle_mode,
+    props.torrent.seed_idle_limit,
+    props.torrent.peer_limit,
+  ],
   () => {
     if (!dirty.value) init()
   },
@@ -67,22 +79,11 @@ async function save(): Promise<void> {
   saving.value = true
   try {
     await torrentSet([props.torrent.id], { ...form })
-    await torrents.refreshOne(props.torrent.id, [
-      'honors_session_limits',
-      'download_limit',
-      'download_limited',
-      'upload_limit',
-      'upload_limited',
-      'seed_ratio_limit',
-      'seed_ratio_mode',
-      'seed_idle_limit',
-      'seed_idle_mode',
-      'peer_limit',
-    ])
+    await torrents.refreshOne(props.torrent.id, DETAIL_OPTIONS_FIELDS)
     dirty.value = false
     ElMessage.success(t('options.saved'))
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     saving.value = false
   }

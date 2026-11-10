@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { TorrentVisualState } from '../../utils/torrentVisual'
 
 /** Progress bar: colored fill + percentage text overlay. */
 const props = defineProps<{
   /** 0..1 */
   ratio: number
-  /** 'downloading' | 'seeding' | 'checking' | 'stopped' | 'error' | 'warning' */
-  state: string
+  state: TorrentVisualState
 }>()
 
 const pct = computed(() => Math.min(100, Math.max(0, props.ratio * 100)))
@@ -33,7 +33,7 @@ const text = computed(() => `${pct.value.toFixed(1)}%`)
 
 .pbar-fill {
   height: 100%;
-  background: #409eff;
+  background: var(--twui-status-downloading);
   transition: width 0.3s;
 }
 
@@ -44,23 +44,26 @@ const text = computed(() => `${pct.value.toFixed(1)}%`)
   align-items: center;
   justify-content: center;
   font-size: 11px;
-  color: #303133;
+  color: var(--twui-text-primary);
 }
 
 .pbar-seeding .pbar-fill {
-  background: #67c23a;
+  background: var(--twui-status-seeding);
 }
 
-.pbar-checking .pbar-fill,
+.pbar-checking .pbar-fill {
+  background: var(--twui-status-checking);
+}
+
 .pbar-warning .pbar-fill {
-  background: #e6a23c;
+  background: var(--twui-status-warning);
 }
 
 .pbar-error .pbar-fill {
-  background: #f56c6c;
+  background: var(--twui-status-error);
 }
 
 .pbar-stopped .pbar-fill {
-  background: #909399;
+  background: var(--twui-status-stopped);
 }
 </style>

@@ -11,6 +11,7 @@ import {
   FolderOpened,
   Guide,
   Link,
+  MagicStick,
   MoreFilled,
   Odometer,
   PriceTag,
@@ -20,10 +21,11 @@ import {
   VideoPause,
   VideoPlay,
 } from '@element-plus/icons-vue'
+import type { AppCommand } from '../../types/command'
 import { computeActionStates, useTorrentsStore } from '../../stores/torrents'
 import { useSessionStore } from '../../stores/session'
 
-const emit = defineEmits<{ command: [cmd: string] }>()
+const emit = defineEmits<{ command: [cmd: AppCommand] }>()
 
 const { t } = useI18n()
 const torrents = useTorrentsStore()
@@ -32,8 +34,12 @@ const session = useSessionStore()
 /** Enable/disable states for the current selection. */
 const states = computed(() => computeActionStates(torrents.selectedTorrents))
 
-function cmd(name: string): void {
+function cmd(name: AppCommand): void {
   emit('command', name)
+}
+
+function onDropdownCommand(name: string | number | object): void {
+  emit('command', name as AppCommand)
 }
 
 /** Debounce search input: the store filter re-scans the whole torrent
@@ -135,7 +141,7 @@ onBeforeUnmount(() => {
     />
 
     <el-divider direction="vertical" />
-    <el-dropdown trigger="click" :disabled="!states.queue" @command="cmd">
+    <el-dropdown trigger="click" :disabled="!states.queue" @command="onDropdownCommand">
       <el-button size="small" :icon="Sort" :disabled="!states.queue">
         {{ t('toolbar.queue') }}
       </el-button>
@@ -158,17 +164,17 @@ onBeforeUnmount(() => {
     >
       {{ t('toolbar.altSpeed') }}
     </el-button>
-    <el-dropdown trigger="click" @command="cmd">
+    <el-dropdown trigger="click" @command="onDropdownCommand">
       <el-button size="small" :icon="MoreFilled">{{ t('toolbar.tools') }}</el-button>
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item command="set-labels" :icon="PriceTag" :disabled="!states.labels">
             {{ t('menu.setLabels') }}
           </el-dropdown-item>
-          <el-dropdown-item command="replace-tracker">{{
+          <el-dropdown-item command="replace-tracker" :icon="Guide">{{
             t('dialog.replaceTracker.title')
           }}</el-dropdown-item>
-          <el-dropdown-item command="auto-match" :disabled="torrents.selectedTorrents.length === 0">
+          <el-dropdown-item command="auto-match" :icon="MagicStick" :disabled="!states.autoMatch">
             {{ t('menu.autoMatch') }}
           </el-dropdown-item>
         </el-dropdown-menu>

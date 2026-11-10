@@ -14,14 +14,20 @@ app.use(pinia)
 app.use(i18n)
 app.use(ElementPlus)
 
-// Keep the vue-i18n locale in sync with the persisted UI preference.
+// Keep the vue-i18n locale and document lang attribute in sync with persisted UI preference.
 const ui = useUiStore(pinia)
-i18n.global.locale.value = ui.locale
 watch(
   () => ui.locale,
   (locale) => {
-    i18n.global.locale.value = locale
+    const target = i18n.global.locale as unknown
+    if (target && typeof target === 'object' && 'value' in target) {
+      ;(target as { value: typeof locale }).value = locale
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale
+    }
   },
+  { immediate: true },
 )
 
 app.mount('#app')

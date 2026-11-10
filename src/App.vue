@@ -1,31 +1,62 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+  type Ref,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import elementZhCn from 'element-plus/es/locale/lang/zh-cn'
 import elementEn from 'element-plus/es/locale/lang/en'
 import { getMagnetLink } from './api/rpc'
+import type { AppCommand } from './types/command'
 import { useSessionStore } from './stores/session'
 import { useTorrentsStore } from './stores/torrents'
 import { useUiStore } from './stores/ui'
+import { copyTextToClipboard, getErrorMessage } from './utils/error'
 import AppHeader from './components/layout/AppHeader.vue'
 import AppToolbar from './components/layout/AppToolbar.vue'
 import AppStatusBar from './components/layout/AppStatusBar.vue'
 import SideNav from './components/layout/SideNav.vue'
 import TorrentTable from './components/table/TorrentTable.vue'
-import AttributePanel from './components/detail/AttributePanel.vue'
-import AddTorrentDialog from './components/dialogs/AddTorrentDialog.vue'
-import AddFilesDialog from './components/dialogs/AddFilesDialog.vue'
-import RenameDialog from './components/dialogs/RenameDialog.vue'
-import RemoveConfirmDialog from './components/dialogs/RemoveConfirmDialog.vue'
-import ChangeDirDialog from './components/dialogs/ChangeDirDialog.vue'
-import SpeedLimitDialog from './components/dialogs/SpeedLimitDialog.vue'
-import SetLabelsDialog from './components/dialogs/SetLabelsDialog.vue'
-import ReplaceTrackerDialog from './components/dialogs/ReplaceTrackerDialog.vue'
-import AutoMatchFolderDialog from './components/dialogs/AutoMatchFolderDialog.vue'
-import SystemConfigDialog from './components/dialogs/SystemConfigDialog.vue'
-import StatisticsDialog from './components/dialogs/StatisticsDialog.vue'
-import AboutDialog from './components/dialogs/AboutDialog.vue'
+
+const AttributePanel = defineAsyncComponent(() => import('./components/detail/AttributePanel.vue'))
+
+const dialogLoaders = {
+  addUrl: () => import('./components/dialogs/AddTorrentDialog.vue'),
+  addFiles: () => import('./components/dialogs/AddFilesDialog.vue'),
+  rename: () => import('./components/dialogs/RenameDialog.vue'),
+  remove: () => import('./components/dialogs/RemoveConfirmDialog.vue'),
+  changeDir: () => import('./components/dialogs/ChangeDirDialog.vue'),
+  speedLimit: () => import('./components/dialogs/SpeedLimitDialog.vue'),
+  setLabels: () => import('./components/dialogs/SetLabelsDialog.vue'),
+  replaceTracker: () => import('./components/dialogs/ReplaceTrackerDialog.vue'),
+  autoMatch: () => import('./components/dialogs/AutoMatchFolderDialog.vue'),
+  systemConfig: () => import('./components/dialogs/SystemConfigDialog.vue'),
+  statistics: () => import('./components/dialogs/StatisticsDialog.vue'),
+  about: () => import('./components/dialogs/AboutDialog.vue'),
+} as const
+
+type DialogKey = keyof typeof dialogLoaders
+
+const AddTorrentDialog = defineAsyncComponent(dialogLoaders.addUrl)
+const AddFilesDialog = defineAsyncComponent(dialogLoaders.addFiles)
+const RenameDialog = defineAsyncComponent(dialogLoaders.rename)
+const RemoveConfirmDialog = defineAsyncComponent(dialogLoaders.remove)
+const ChangeDirDialog = defineAsyncComponent(dialogLoaders.changeDir)
+const SpeedLimitDialog = defineAsyncComponent(dialogLoaders.speedLimit)
+const SetLabelsDialog = defineAsyncComponent(dialogLoaders.setLabels)
+const ReplaceTrackerDialog = defineAsyncComponent(dialogLoaders.replaceTracker)
+const AutoMatchFolderDialog = defineAsyncComponent(dialogLoaders.autoMatch)
+const SystemConfigDialog = defineAsyncComponent(dialogLoaders.systemConfig)
+const StatisticsDialog = defineAsyncComponent(dialogLoaders.statistics)
+const AboutDialog = defineAsyncComponent(dialogLoaders.about)
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -35,21 +66,92 @@ const ui = useUiStore()
 /** Element Plus widgets (pagination, dialogs) follow the UI locale too. */
 const elementLocale = computed(() => (ui.locale === 'zh-CN' ? elementZhCn : elementEn))
 
-const addUrlDialog = ref<InstanceType<typeof AddTorrentDialog>>()
-const addFilesDialog = ref<InstanceType<typeof AddFilesDialog>>()
-const renameDialog = ref<InstanceType<typeof RenameDialog>>()
-const removeDialog = ref<InstanceType<typeof RemoveConfirmDialog>>()
-const changeDirDialog = ref<InstanceType<typeof ChangeDirDialog>>()
-const speedLimitDialog = ref<InstanceType<typeof SpeedLimitDialog>>()
-const setLabelsDialog = ref<InstanceType<typeof SetLabelsDialog>>()
-const replaceTrackerDialog = ref<InstanceType<typeof ReplaceTrackerDialog>>()
-const autoMatchDialog = ref<InstanceType<typeof AutoMatchFolderDialog>>()
-const systemConfigDialog = ref<InstanceType<typeof SystemConfigDialog>>()
-const statisticsDialog = ref<InstanceType<typeof StatisticsDialog>>()
-const aboutDialog = ref<InstanceType<typeof AboutDialog>>()
+interface DialogExpose {
+  open: () => void
+}
 
-function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+interface AddFilesDialogExpose extends DialogExpose {
+  openWithFiles: (files: File[]) => void
+}
+
+const dialogMounted = reactive<Record<DialogKey, boolean>>({
+  addUrl: false,
+  addFiles: false,
+  rename: false,
+  remove: false,
+  changeDir: false,
+  speedLimit: false,
+  setLabels: false,
+  replaceTracker: false,
+  autoMatch: false,
+  systemConfig: false,
+  statistics: false,
+  about: false,
+})
+
+const addUrlDialog = ref<DialogExpose | null>(null)
+const addFilesDialog = ref<AddFilesDialogExpose | null>(null)
+const renameDialog = ref<DialogExpose | null>(null)
+const removeDialog = ref<DialogExpose | null>(null)
+const changeDirDialog = ref<DialogExpose | null>(null)
+const speedLimitDialog = ref<DialogExpose | null>(null)
+const setLabelsDialog = ref<DialogExpose | null>(null)
+const replaceTrackerDialog = ref<DialogExpose | null>(null)
+const autoMatchDialog = ref<DialogExpose | null>(null)
+const systemConfigDialog = ref<DialogExpose | null>(null)
+const statisticsDialog = ref<DialogExpose | null>(null)
+const aboutDialog = ref<DialogExpose | null>(null)
+
+/**
+ * Lazily load and mount an async dialog chunk on first use, waiting for its
+ * exposed instance before invoking `open()`. Chunk fetch failures reset mount
+ * state and show an error toast without poisoning subsequent retries.
+ */
+async function openDialog<T extends DialogExpose>(
+  key: DialogKey,
+  dialogRef: Ref<T | null>,
+  invoke: (inst: T) => void = (inst) => inst.open(),
+): Promise<void> {
+  try {
+    if (!dialogMounted[key]) {
+      await dialogLoaders[key]()
+      dialogMounted[key] = true
+    }
+    await nextTick()
+    let inst = dialogRef.value
+    if (!inst) {
+      inst = await new Promise<T>((resolve, reject) => {
+        let stop: () => void = () => {}
+        const timer = setTimeout(() => {
+          stop()
+          reject(new Error('Dialog mount timed out'))
+        }, 10_000)
+        stop = watch(
+          dialogRef,
+          (val) => {
+            if (val) {
+              clearTimeout(timer)
+              stop()
+              resolve(val)
+            }
+          },
+          { flush: 'post' },
+        )
+        if (dialogRef.value) {
+          clearTimeout(timer)
+          stop()
+          resolve(dialogRef.value)
+        }
+      })
+    }
+    await nextTick()
+    invoke(inst)
+  } catch (err) {
+    if (!dialogRef.value) {
+      dialogMounted[key] = false
+    }
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(err) }))
+  }
 }
 
 /** Run an RPC action and surface failures as a toast. */
@@ -57,15 +159,14 @@ async function run(fn: () => Promise<unknown>): Promise<void> {
   try {
     await fn()
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: errMsg(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   }
 }
 
 async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyTextToClipboard(text)) {
     ElMessage.success(t('message.copied'))
-  } catch {
+  } else {
     ElMessage.error(t('message.copyFailed'))
   }
 }
@@ -85,47 +186,47 @@ async function copyMagnet(): Promise<void> {
     const link = resp.torrents[0]?.magnet_link
     if (link) await copyText(link)
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: errMsg(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   }
 }
 
-function onCommand(cmd: string): void {
+function onCommand(cmd: AppCommand): void {
   switch (cmd) {
     case 'add-url':
-      addUrlDialog.value?.open()
+      void openDialog('addUrl', addUrlDialog)
       break
     case 'add-files':
-      addFilesDialog.value?.open()
+      void openDialog('addFiles', addFilesDialog)
       break
     case 'rename':
-      renameDialog.value?.open()
+      void openDialog('rename', renameDialog)
       break
     case 'remove':
-      removeDialog.value?.open()
+      void openDialog('remove', removeDialog)
       break
     case 'change-dir':
-      changeDirDialog.value?.open()
+      void openDialog('changeDir', changeDirDialog)
       break
     case 'speed-limit':
-      speedLimitDialog.value?.open()
+      void openDialog('speedLimit', speedLimitDialog)
       break
     case 'set-labels':
-      setLabelsDialog.value?.open()
+      void openDialog('setLabels', setLabelsDialog)
       break
     case 'auto-match':
-      autoMatchDialog.value?.open()
+      void openDialog('autoMatch', autoMatchDialog)
       break
     case 'replace-tracker':
-      replaceTrackerDialog.value?.open()
+      void openDialog('replaceTracker', replaceTrackerDialog)
       break
     case 'system-config':
-      systemConfigDialog.value?.open()
+      void openDialog('systemConfig', systemConfigDialog)
       break
     case 'statistics':
-      statisticsDialog.value?.open()
+      void openDialog('statistics', statisticsDialog)
       break
     case 'about':
-      aboutDialog.value?.open()
+      void openDialog('about', aboutDialog)
       break
     case 'toggle-alt-speed':
       void run(() => session.toggleAltSpeed())
@@ -166,6 +267,10 @@ function onCommand(cmd: string): void {
     case 'copy-magnet':
       void copyMagnet()
       break
+    default: {
+      const _exhaustive: never = cmd
+      void _exhaustive
+    }
   }
 }
 
@@ -179,14 +284,41 @@ function onDrop(e: DragEvent): void {
   const files = [...(e.dataTransfer?.files ?? [])].filter((f) =>
     f.name.toLowerCase().endsWith('.torrent'),
   )
-  if (files.length > 0) addFilesDialog.value?.openWithFiles(files)
+  if (files.length > 0) {
+    void openDialog('addFiles', addFilesDialog, (inst) => inst.openWithFiles(files))
+  }
 }
 
-onMounted(async () => {
-  window.addEventListener('dragover', onDragOver)
-  window.addEventListener('drop', onDrop)
+// ---------------------------------------------------------------------------
+// Initial connection, auto-reconnect & manual retry
+// ---------------------------------------------------------------------------
+
+const retrying = ref(false)
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearReconnectTimer(): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+}
+
+function scheduleReconnect(): void {
+  clearReconnectTimer()
+  if (session.connected || !ui.autoRefresh) return
+  reconnectTimer = setTimeout(() => {
+    void connectAndStart()
+  }, ui.refreshIntervalMs)
+}
+
+async function connectAndStart(): Promise<void> {
+  if (retrying.value) return
+  clearReconnectTimer()
+  retrying.value = true
   try {
-    await session.init()
+    if (!session.connected) {
+      await session.init()
+    }
     if (!session.supported) return
     if (ui.autoRefresh) {
       torrents.startPolling(ui.refreshIntervalMs)
@@ -195,13 +327,56 @@ onMounted(async () => {
     }
   } catch {
     // Connection failure is surfaced through session.lastError / torrents.lastPollError.
+    scheduleReconnect()
+  } finally {
+    retrying.value = false
   }
+}
+
+async function retryConnection(): Promise<void> {
+  if (session.connected && session.supported) {
+    if (retrying.value) return
+    retrying.value = true
+    try {
+      await torrents.refresh()
+      if (ui.autoRefresh && !torrents.polling) {
+        torrents.startPolling(ui.refreshIntervalMs)
+      }
+    } catch {
+      // Failure remains surfaced via torrents.lastPollError.
+    } finally {
+      retrying.value = false
+    }
+    return
+  }
+  await connectAndStart()
+}
+
+const showPollBanner = computed(
+  () =>
+    Boolean(torrents.lastPollError) && (torrents.consecutivePollFailures >= 3 || !torrents.loaded),
+)
+
+const showBanner = computed(
+  () =>
+    Boolean(session.lastError) || (session.connected && !session.supported) || showPollBanner.value,
+)
+
+onMounted(() => {
+  window.addEventListener('dragover', onDragOver)
+  window.addEventListener('drop', onDrop)
+  void connectAndStart()
 })
 
 // Apply auto-refresh preference changes immediately: the interval is
 // captured by the polling closure, so the loop must be restarted.
 watch([() => ui.autoRefresh, () => ui.refreshIntervalMs], ([enabled, intervalMs]) => {
-  if (!session.connected || !session.supported) return
+  if (!session.connected) {
+    if (enabled) scheduleReconnect()
+    else clearReconnectTimer()
+    return
+  }
+  if (!session.supported) return
   if (enabled) torrents.startPolling(intervalMs)
   else torrents.stopPolling()
 })
@@ -209,6 +384,7 @@ watch([() => ui.autoRefresh, () => ui.refreshIntervalMs], ([enabled, intervalMs]
 onBeforeUnmount(() => {
   window.removeEventListener('dragover', onDragOver)
   window.removeEventListener('drop', onDrop)
+  clearReconnectTimer()
   torrents.stopPolling()
 })
 </script>
@@ -218,20 +394,38 @@ onBeforeUnmount(() => {
     <div class="app-shell">
       <AppHeader />
 
-      <div v-if="session.lastError || (session.connected && !session.supported)" class="banners">
+      <div v-if="showBanner" class="banners">
         <el-alert
           v-if="session.lastError"
           type="error"
           :closable="false"
+          show-icon
           :title="t('session.connectFailed')"
-          :description="session.lastError"
-        />
+        >
+          <div class="alert-body">
+            <span>{{ session.lastError }}</span>
+            <el-button size="small" :loading="retrying" @click="retryConnection">
+              {{ t('message.retry') }}
+            </el-button>
+          </div>
+        </el-alert>
         <el-alert
           v-else-if="session.connected && !session.supported"
           type="warning"
           :closable="false"
+          show-icon
           :title="t('session.unsupported', { version: session.rpcVersionSemver || '?' })"
         />
+        <el-alert v-else-if="showPollBanner" type="error" :closable="false" show-icon>
+          <template #title>
+            <div class="alert-body">
+              <span>{{ t('message.pollDisconnected', { msg: torrents.lastPollError }) }}</span>
+              <el-button size="small" :loading="retrying" @click="retryConnection">
+                {{ t('message.retry') }}
+              </el-button>
+            </div>
+          </template>
+        </el-alert>
       </div>
 
       <AppToolbar @command="onCommand" />
@@ -251,7 +445,7 @@ onBeforeUnmount(() => {
             <p class="connecting-text">{{ t('session.connecting') }}</p>
             <el-skeleton :rows="10" animated />
           </div>
-          <template v-else>
+          <template v-else-if="torrents.loaded">
             <TorrentTable @command="onCommand" />
             <AttributePanel v-if="torrents.selectedId != null" />
           </template>
@@ -260,18 +454,18 @@ onBeforeUnmount(() => {
 
       <AppStatusBar @command="onCommand" />
 
-      <AddTorrentDialog ref="addUrlDialog" />
-      <AddFilesDialog ref="addFilesDialog" />
-      <RenameDialog ref="renameDialog" />
-      <RemoveConfirmDialog ref="removeDialog" />
-      <ChangeDirDialog ref="changeDirDialog" />
-      <SpeedLimitDialog ref="speedLimitDialog" />
-      <SetLabelsDialog ref="setLabelsDialog" />
-      <ReplaceTrackerDialog ref="replaceTrackerDialog" />
-      <AutoMatchFolderDialog ref="autoMatchDialog" />
-      <SystemConfigDialog ref="systemConfigDialog" />
-      <StatisticsDialog ref="statisticsDialog" />
-      <AboutDialog ref="aboutDialog" />
+      <AddTorrentDialog v-if="dialogMounted.addUrl" ref="addUrlDialog" />
+      <AddFilesDialog v-if="dialogMounted.addFiles" ref="addFilesDialog" />
+      <RenameDialog v-if="dialogMounted.rename" ref="renameDialog" />
+      <RemoveConfirmDialog v-if="dialogMounted.remove" ref="removeDialog" />
+      <ChangeDirDialog v-if="dialogMounted.changeDir" ref="changeDirDialog" />
+      <SpeedLimitDialog v-if="dialogMounted.speedLimit" ref="speedLimitDialog" />
+      <SetLabelsDialog v-if="dialogMounted.setLabels" ref="setLabelsDialog" />
+      <ReplaceTrackerDialog v-if="dialogMounted.replaceTracker" ref="replaceTrackerDialog" />
+      <AutoMatchFolderDialog v-if="dialogMounted.autoMatch" ref="autoMatchDialog" />
+      <SystemConfigDialog v-if="dialogMounted.systemConfig" ref="systemConfigDialog" />
+      <StatisticsDialog v-if="dialogMounted.statistics" ref="statisticsDialog" />
+      <AboutDialog v-if="dialogMounted.about" ref="aboutDialog" />
     </div>
   </el-config-provider>
 </template>
@@ -285,6 +479,19 @@ onBeforeUnmount(() => {
 
 .banners {
   flex: none;
+}
+
+.banners :deep(.el-alert__content) {
+  flex: 1;
+  min-width: 0;
+}
+
+.alert-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
 }
 
 .main-area {

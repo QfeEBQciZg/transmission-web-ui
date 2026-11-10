@@ -10,6 +10,7 @@ import {
   formatTimestamp,
   statusKey,
 } from '../../utils/format'
+import { getTorrentVisualState } from '../../utils/torrentVisual'
 import type { TorrentRow } from '../../stores/torrents'
 import ProgressBar from './ProgressBar.vue'
 import StatusIcon from './StatusIcon.vue'
@@ -19,29 +20,14 @@ import LabelChips from './LabelChips.vue'
 const props = defineProps<{ colKey: string; row: TorrentRow }>()
 const { t } = useI18n()
 
-const isChecking = computed(
-  () => props.row.status === TorrentStatus.check || props.row.status === TorrentStatus.check_wait,
-)
-
 /** Checking torrents show the recheck progress instead of the download progress. */
 const effectiveProgress = computed(() =>
-  isChecking.value ? props.row.recheck_progress : props.row.percent_done,
+  props.row.status === TorrentStatus.check || props.row.status === TorrentStatus.check_wait
+    ? props.row.recheck_progress
+    : props.row.percent_done,
 )
 
-const progressState = computed(() => {
-  if (props.row.isError) return 'error'
-  if (props.row.warning) return 'warning'
-  if (isChecking.value) return 'checking'
-  switch (props.row.status) {
-    case TorrentStatus.seed:
-    case TorrentStatus.seed_wait:
-      return 'seeding'
-    case TorrentStatus.stopped:
-      return 'stopped'
-    default:
-      return 'downloading'
-  }
-})
+const progressState = computed(() => getTorrentVisualState(props.row))
 
 const statusText = computed(() => t(`status.${statusKey(props.row.status)}`))
 </script>

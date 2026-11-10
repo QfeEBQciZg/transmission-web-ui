@@ -1,9 +1,8 @@
-<script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
-import { Check } from '@element-plus/icons-vue'
+<script lang="ts">
+import type { Component } from 'vue'
 
-export interface ContextMenuItem {
-  key: string
+export interface ContextMenuItem<K extends string = string> {
+  key: K
   label: string
   icon?: Component
   disabled?: boolean
@@ -15,10 +14,15 @@ export interface ContextMenuItem {
   /** Keep the menu open after clicking (column config) */
   keepOpen?: boolean
 }
+</script>
+
+<script setup lang="ts" generic="K extends string = string">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check } from '@element-plus/icons-vue'
 
 /** Lightweight context menu (Element Plus has no native one). */
-const props = defineProps<{ x: number; y: number; items: ContextMenuItem[] }>()
-const emit = defineEmits<{ select: [key: string]; close: [] }>()
+const props = defineProps<{ x: number; y: number; items: ContextMenuItem<K>[] }>()
+const emit = defineEmits<{ select: [key: K]; close: [] }>()
 
 const menuRef = ref<HTMLElement>()
 const pos = ref({ left: '0px', top: '0px' })
@@ -39,7 +43,7 @@ watch(
   { immediate: true },
 )
 
-function onItemClick(item: ContextMenuItem): void {
+function onItemClick(item: ContextMenuItem<K>): void {
   if (item.disabled) return
   emit('select', item.key)
   if (!item.keepOpen) emit('close')
@@ -94,7 +98,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   position: fixed;
   min-width: 200px;
   padding: 4px 0;
-  background: #fff;
+  background: var(--twui-bg);
   border: 1px solid var(--twui-border);
   border-radius: 4px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
@@ -124,7 +128,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 }
 
 .ctx-item.danger {
-  color: #f56c6c;
+  color: var(--twui-status-error);
 }
 
 .ctx-icon {

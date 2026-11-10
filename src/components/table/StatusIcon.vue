@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { TorrentStatus } from '../../api/types'
 import { statusKey } from '../../utils/format'
+import { getTorrentVisualState } from '../../utils/torrentVisual'
 import type { TorrentRow } from '../../stores/torrents'
 import {
   IconCheck,
@@ -16,39 +16,23 @@ import {
 const props = defineProps<{ row: TorrentRow }>()
 const { t } = useI18n()
 
-const icon = computed(() => {
-  if (props.row.isError) return IconError
-  if (props.row.warning) return IconWarning
-  switch (props.row.status) {
-    case TorrentStatus.download:
-    case TorrentStatus.download_wait:
-      return IconDownloadDouble
-    case TorrentStatus.seed:
-    case TorrentStatus.seed_wait:
-      return IconSeedDouble
-    case TorrentStatus.check:
-    case TorrentStatus.check_wait:
-      return IconCheck
-    default:
-      return IconPause
-  }
-})
+const visualState = computed(() => getTorrentVisualState(props.row))
 
-const cls = computed(() => {
-  if (props.row.isError) return 'st-error'
-  if (props.row.warning) return 'st-warning'
-  switch (props.row.status) {
-    case TorrentStatus.download:
-    case TorrentStatus.download_wait:
-      return 'st-download'
-    case TorrentStatus.seed:
-    case TorrentStatus.seed_wait:
-      return 'st-seed'
-    case TorrentStatus.check:
-    case TorrentStatus.check_wait:
-      return 'st-check'
+const icon = computed(() => {
+  switch (visualState.value) {
+    case 'error':
+      return IconError
+    case 'warning':
+      return IconWarning
+    case 'seeding':
+      return IconSeedDouble
+    case 'checking':
+      return IconCheck
+    case 'stopped':
+      return IconPause
+    case 'downloading':
     default:
-      return 'st-stopped'
+      return IconDownloadDouble
   }
 })
 
@@ -60,7 +44,7 @@ const tip = computed(() => {
 
 <template>
   <el-tooltip :content="tip" placement="top" :show-after="400">
-    <el-icon class="status-icon" :class="cls"><component :is="icon" /></el-icon>
+    <el-icon class="status-icon" :class="`st-${visualState}`"><component :is="icon" /></el-icon>
   </el-tooltip>
 </template>
 
@@ -69,24 +53,27 @@ const tip = computed(() => {
   font-size: 14px;
 }
 
-.st-download {
-  color: #409eff;
+.st-downloading {
+  color: var(--twui-status-downloading);
 }
 
-.st-seed {
-  color: #67c23a;
+.st-seeding {
+  color: var(--twui-status-seeding);
 }
 
-.st-check,
+.st-checking {
+  color: var(--twui-status-checking);
+}
+
 .st-warning {
-  color: #e6a23c;
+  color: var(--twui-status-warning);
 }
 
 .st-error {
-  color: #f56c6c;
+  color: var(--twui-status-error);
 }
 
 .st-stopped {
-  color: #909399;
+  color: var(--twui-status-stopped);
 }
 </style>

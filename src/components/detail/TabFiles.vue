@@ -4,8 +4,9 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, type TableInstance } from 'element-plus'
 import { Check, Close } from '@element-plus/icons-vue'
 import type { Torrent } from '../../api/types'
-import { torrentSet } from '../../api/rpc'
+import { DETAIL_FILES_LIVE_FIELDS, DETAIL_FILES_STATIC_FIELDS, torrentSet } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
+import { getErrorMessage } from '../../utils/error'
 import { formatBytes } from '../../utils/format'
 import ProgressBar from '../table/ProgressBar.vue'
 
@@ -76,9 +77,12 @@ watch(
 async function apply(params: Record<string, unknown>): Promise<void> {
   try {
     await torrentSet([props.torrent.id], params)
-    await torrents.refreshOne(props.torrent.id, ['files', 'file_stats'])
+    const fields = props.torrent.files
+      ? DETAIL_FILES_LIVE_FIELDS
+      : [...DETAIL_FILES_STATIC_FIELDS, ...DETAIL_FILES_LIVE_FIELDS]
+    await torrents.refreshOne(props.torrent.id, fields)
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   }
 }
 
@@ -142,47 +146,58 @@ function priorityText(p: number): string {
       </el-button>
     </div>
 
-    <el-table
-      ref="tableRef"
-      :data="displayedRows"
-      row-key="index"
-      size="small"
-      border
-      height="200"
-      @selection-change="(rows: FileRow[]) => (selected = rows)"
-    >
-      <el-table-column type="selection" width="34" reserve-selection />
-      <el-table-column prop="name" :label="t('files.name')" min-width="260" show-overflow-tooltip />
-      <el-table-column :label="t('files.size')" width="90" align="right">
-        <template #default="{ row }">{{ formatBytes(row.length) }}</template>
-      </el-table-column>
-      <el-table-column :label="t('files.progress')" width="140">
-        <template #default="{ row }">
-          <ProgressBar
-            :ratio="row.length > 0 ? row.completed / row.length : 1"
-            state="downloading"
-          />
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('files.download')" width="60" align="center">
-        <template #default="{ row }">
-          <el-icon v-if="row.wanted" class="wanted"><Check /></el-icon>
-          <el-icon v-else class="skipped"><Close /></el-icon>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('files.priority')" width="70" align="center">
-        <template #default="{ row }">{{ priorityText(row.priority) }}</template>
-      </el-table-column>
-    </el-table>
+    <div class="table-wrap">
+      <el-table
+        ref="tableRef"
+        :data="displayedRows"
+        row-key="index"
+        size="small"
+        border
+        height="100%"
+        @selection-change="(rows: FileRow[]) => (selected = rows)"
+      >
+        <el-table-column type="selection" width="34" reserve-selection />
+        <el-table-column
+          prop="name"
+          :label="t('files.name')"
+          min-width="260"
+          show-overflow-tooltip
+        />
+        <el-table-column :label="t('files.size')" width="90" align="right">
+          <template #default="{ row }">{{ formatBytes(row.length) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('files.progress')" width="140">
+          <template #default="{ row }">
+            <ProgressBar
+              :ratio="row.length > 0 ? row.completed / row.length : 1"
+              state="downloading"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('files.download')" width="60" align="center">
+          <template #default="{ row }">
+            <el-icon v-if="row.wanted" class="wanted"><Check /></el-icon>
+            <el-icon v-else class="skipped"><Close /></el-icon>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('files.priority')" width="70" align="center">
+          <template #default="{ row }">{{ priorityText(row.priority) }}</template>
+        </el-table-column>
+      </el-table>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .tab-files {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   padding: 8px 4px;
 }
 
 .bar {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -191,6 +206,11 @@ function priorityText(p: number): string {
 
 .bar .el-button + .el-button {
   margin-left: 0;
+}
+
+.table-wrap {
+  flex: 1;
+  min-height: 0;
 }
 
 .filter {
@@ -208,10 +228,10 @@ function priorityText(p: number): string {
 }
 
 .wanted {
-  color: #67c23a;
+  color: var(--twui-status-seeding);
 }
 
 .skipped {
-  color: #c0c4cc;
+  color: var(--twui-text-secondary);
 }
 </style>

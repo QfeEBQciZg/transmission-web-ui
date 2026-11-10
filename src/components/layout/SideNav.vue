@@ -299,7 +299,7 @@ function onFilterClick(filter: NavFilter): void {
 
 .nav-item.active {
   background: rgba(64, 158, 255, 0.12);
-  color: #409eff;
+  color: var(--twui-status-downloading);
 }
 
 .nav-item .label {

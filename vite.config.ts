@@ -29,6 +29,31 @@ export default defineConfig(({ mode }) => {
     // Relative base so the built assets work when dropped into Transmission's web dir.
     base: './',
     plugins: [vue(), versionPlugin(pkg.version)],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const norm = id.replace(/\\/g, '/')
+            if (
+              norm.includes('/node_modules/element-plus/') ||
+              norm.includes('/node_modules/@element-plus/')
+            ) {
+              return 'element-plus'
+            }
+            if (
+              norm.includes('/node_modules/vue/') ||
+              norm.includes('/node_modules/@vue/') ||
+              norm.includes('/node_modules/pinia/') ||
+              norm.includes('/node_modules/vue-i18n/') ||
+              norm.includes('/node_modules/@intlify/')
+            ) {
+              return 'vue-vendor'
+            }
+            return undefined
+          },
+        },
+      },
+    },
     server: {
       proxy: {
         '/transmission/rpc': {

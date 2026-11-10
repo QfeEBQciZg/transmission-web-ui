@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Torrent } from '../../api/types'
 import { formatBytes, formatTimestamp } from '../../utils/format'
+import { decodePieces } from '../../utils/pieces'
 import LabelChips from '../table/LabelChips.vue'
 import PiecesGrid from './PiecesGrid.vue'
 
@@ -14,14 +15,14 @@ const completeSize = computed(() =>
   Math.max(0, props.torrent.total_size - props.torrent.left_until_done),
 )
 
+const decodedPieces = computed(() =>
+  decodePieces(props.torrent.pieces, props.torrent.piece_count ?? 0),
+)
+
 const havePieces = computed(() => {
-  if (!props.torrent.pieces || !props.torrent.piece_count) return ''
-  const bin = atob(props.torrent.pieces)
-  let have = 0
-  for (let i = 0; i < props.torrent.piece_count; i++) {
-    if ((bin.charCodeAt(i >> 3) & (0x80 >> (i & 7))) !== 0) have++
-  }
-  return `${have}/${props.torrent.piece_count}`
+  const count = props.torrent.piece_count ?? 0
+  if (!props.torrent.pieces || count <= 0) return ''
+  return `${decodedPieces.value.have}/${count}`
 })
 </script>
 
@@ -72,10 +73,22 @@ const havePieces = computed(() => {
       </el-descriptions-item>
       <el-descriptions-item :label="t('general.pieces')" :span="2">
         <div v-if="torrent.pieces && torrent.piece_count" class="pieces">
-          <div class="pieces-text">
-            {{ havePieces }} × {{ formatBytes(torrent.piece_size ?? 0) }}
+          <div class="pieces-header">
+            <span class="pieces-text">
+              {{ havePieces }} × {{ formatBytes(torrent.piece_size ?? 0) }}
+            </span>
+            <span class="pieces-legend">
+              <span class="legend-item">
+                <span class="swatch swatch-have" />
+                {{ t('general.pieceHave') }}
+              </span>
+              <span class="legend-item">
+                <span class="swatch swatch-missing" />
+                {{ t('general.pieceMissing') }}
+              </span>
+            </span>
           </div>
-          <PiecesGrid :pieces="torrent.pieces" :piece-count="torrent.piece_count" />
+          <PiecesGrid :bytes="decodedPieces.bytes" :piece-count="torrent.piece_count" />
         </div>
         <span v-else>-</span>
       </el-descriptions-item>
@@ -98,9 +111,40 @@ const havePieces = computed(() => {
   color: var(--twui-error);
 }
 
-.pieces-text {
+.pieces-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 4px;
   font-size: 12px;
   color: var(--twui-text-secondary);
+}
+
+.pieces-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+}
+
+.swatch-have {
+  background: var(--twui-status-seeding);
+}
+
+.swatch-missing {
+  background: #e4e7ed;
 }
 </style>

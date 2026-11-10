@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { DataAnalysis, InfoFilled } from '@element-plus/icons-vue'
+import type { AppCommand } from '../../types/command'
 import { useSessionStore } from '../../stores/session'
 import { useTorrentsStore } from '../../stores/torrents'
 import { formatBytes, formatSpeed } from '../../utils/format'
 
-const emit = defineEmits<{ command: [cmd: string] }>()
+const emit = defineEmits<{ command: [cmd: AppCommand] }>()
 
 const { t } = useI18n()
 const session = useSessionStore()
@@ -70,7 +71,7 @@ const torrents = useTorrentsStore()
 }
 
 .stats-btn:hover {
-  color: var(--twui-text-primary, #303133);
+  color: var(--twui-text-primary);
 }
 
 .sep {
@@ -84,11 +85,11 @@ const torrents = useTorrentsStore()
 }
 
 .down {
-  color: #409eff;
+  color: var(--twui-status-downloading);
 }
 
 .up {
-  color: #67c23a;
+  color: var(--twui-status-seeding);
 }
 
 .poll-error {

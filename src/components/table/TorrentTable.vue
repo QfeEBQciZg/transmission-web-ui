@@ -19,13 +19,14 @@ import {
   VideoPause,
   VideoPlay,
 } from '@element-plus/icons-vue'
+import type { AppCommand } from '../../types/command'
 import { computeActionStates, useTorrentsStore, type TorrentRow } from '../../stores/torrents'
 import { PINNED_COLUMN, useUiStore } from '../../stores/ui'
 import { sortRatioValue } from '../../utils/format'
 import TorrentCell from './TorrentCell.vue'
 import ContextMenu, { type ContextMenuItem } from './ContextMenu.vue'
 
-const emit = defineEmits<{ command: [cmd: string] }>()
+const emit = defineEmits<{ command: [cmd: AppCommand] }>()
 
 const { t } = useI18n()
 const torrents = useTorrentsStore()
@@ -52,7 +53,7 @@ const columnDefs = computed<ColumnDef[]>(() => [
     minWidth: 220,
     align: 'left',
     sortable: true,
-    sortBy: (r) => r.name.toLowerCase(),
+    sortBy: (r) => r.name,
   },
   {
     key: 'total_size',
@@ -241,25 +242,30 @@ function onSortChange({
   sortOrder.value = order
 }
 
+const collator = computed(
+  () => new Intl.Collator(ui.locale, { numeric: true, sensitivity: 'base' }),
+)
+
 const sortedRows = computed(() => {
-  const rows = [...torrents.filteredRows]
-  if (sortKey.value && sortOrder.value) {
-    const def = defsByKey.value.get(sortKey.value)
-    if (def) {
-      const dir = sortOrder.value === 'ascending' ? 1 : -1
-      rows.sort((a, b) => {
-        const va = def.sortBy(a)
-        const vb = def.sortBy(b)
-        if (typeof va === 'string' && typeof vb === 'string') {
-          return va.localeCompare(vb) * dir
-        }
-        if (va < vb) return -dir
-        if (va > vb) return dir
-        return 0
-      })
+  const rows = torrents.filteredRows
+  if (!sortKey.value || !sortOrder.value) return [...rows]
+  const def = defsByKey.value.get(sortKey.value)
+  if (!def) return [...rows]
+  const dir = sortOrder.value === 'ascending' ? 1 : -1
+  const cmp = collator.value
+  const decorated = rows.map((row) => ({ row, key: def.sortBy(row) }))
+  decorated.sort((a, b) => {
+    let diff = 0
+    if (typeof a.key === 'string' && typeof b.key === 'string') {
+      diff = cmp.compare(a.key, b.key) * dir
+    } else if (a.key < b.key) {
+      diff = -dir
+    } else if (a.key > b.key) {
+      diff = dir
     }
-  }
-  return rows
+    return diff !== 0 ? diff : a.row.id - b.row.id
+  })
+  return decorated.map((d) => d.row)
 })
 
 // ---------------------------------------------------------------------------
@@ -282,6 +288,13 @@ function onPageSizeChange(size: number): void {
   ui.setPageSize(size)
   currentPage.value = 1
 }
+
+watch(
+  () => [torrents.filter.type, torrents.filter.value, torrents.searchText],
+  () => {
+    currentPage.value = 1
+  },
+)
 
 watch(
   () => torrents.filteredRows.length,
@@ -383,7 +396,7 @@ function onHeaderContextMenu(_column: unknown, event: MouseEvent): void {
   colMenu.value = { x: event.clientX, y: event.clientY }
 }
 
-const rowMenuItems = computed<ContextMenuItem[]>(() => {
+const rowMenuItems = computed<ContextMenuItem<AppCommand>[]>(() => {
   const s = computeActionStates(torrents.selectedTorrents)
   return [
     { key: 'start', label: t('menu.start'), icon: VideoPlay, disabled: !s.start },
@@ -446,7 +459,7 @@ const colMenuItems = computed<ContextMenuItem[]>(() =>
   })),
 )
 
-function onRowMenuSelect(key: string): void {
+function onRowMenuSelect(key: AppCommand): void {
   emit('command', key)
 }
 
