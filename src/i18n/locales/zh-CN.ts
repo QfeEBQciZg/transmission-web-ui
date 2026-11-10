@@ -115,6 +115,7 @@ export default {
     rename: {
       title: '重命名',
       label: '新名称',
+      invalidName: '名称不能为空，且不能包含路径分隔符（/ 或 \\）',
     },
     remove: {
       title: '删除种子',
@@ -145,6 +146,7 @@ export default {
       affected: '将影响 {count} 个种子',
       notFound: '没有找到包含该 Tracker 的种子',
       done: '已完成：替换 {count} 个种子',
+      partialFailed: '已替换 {ok} 个种子，失败 {fail} 个：{msg}',
     },
     config: {
       title: '系统设置',
@@ -157,7 +159,6 @@ export default {
         more: '更多',
         labels: '用户标签',
       },
-      placeholder: '此页签暂未实现',
       basic: {
         downloadDir: '下载目录',
         freeSpace: '空闲 {size}',
@@ -242,6 +243,7 @@ export default {
         autoRefresh: '自动刷新种子列表',
         refreshInterval: '刷新间隔（秒）',
         pageSize: '每页行数',
+        showPeerFlags: '显示 Peer 国家旗帜（将向 ipwho.is 与 flagcdn.com 发送查询）',
         defaultTrackers: '默认 Tracker',
         defaultTrackersHint: '添加新种子时自动附加，每行一个',
       },
@@ -259,6 +261,8 @@ export default {
       },
       footer: {
         restoreDefaults: '恢复默认',
+        restoreConfirm: '确定要将所有界面偏好设置恢复为默认值吗？',
+        restored: '已恢复默认设置',
         importConfig: '导入配置',
         exportConfig: '导出配置',
         save: '保存',
@@ -344,6 +348,8 @@ export default {
     private: '私有种子',
     error: '错误信息',
     pieces: 'Pieces 完整度',
+    pieceHave: '已有',
+    pieceMissing: '缺失',
     labels: '标签',
     yes: '是',
     no: '否',
@@ -444,5 +450,7 @@ export default {
     addFailed: '添加失败：{msg}',
     addBatchResult: '完成：成功 {added} 个，重复 {duplicated} 个，失败 {failed} 个',
     actionFailed: '操作失败：{msg}',
+    retry: '重试',
+    pollDisconnected: '轮询连接中断：{msg}',
   },
 }

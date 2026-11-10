@@ -17,10 +17,12 @@ import type {
   JsonRpcResponse,
   PortTestResult,
   SessionConfig,
+  SessionSetParams,
   SessionStats,
   Torrent,
   TorrentAddedResponse,
   TorrentGetResponse,
+  TorrentSetParams,
 } from './types'
 
 export class RpcError extends Error {
@@ -36,6 +38,14 @@ export class RpcError extends Error {
 
 /** Minimum supported RPC protocol semver (Transmission 4.1.0) */
 export const MIN_RPC_VERSION_SEMVER = '6.0.0'
+
+/** Default per-request timeout in milliseconds (prevents hung sockets from freezing polling). */
+export const DEFAULT_RPC_TIMEOUT_MS = 20_000
+
+export interface RpcCallOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+}
 
 /** Dev: same-origin '/transmission/rpc' is proxied by Vite to the daemon.
  *  Prod: resolve '../rpc' relative to the page URL, exactly like the stock
@@ -61,72 +71,113 @@ export function getHandshakeRpcVersion(): string {
 
 /** Compare two semver strings: returns negative/0/positive like a comparator. */
 export function compareSemver(a: string, b: string): number {
-  const pa = a.split('.').map((n) => parseInt(n, 10) || 0)
-  const pb = b.split('.').map((n) => parseInt(n, 10) || 0)
+  const pa = a
+    .replace(/[-+].*$/, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0)
+  const pb = b
+    .replace(/[-+].*$/, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0)
   for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] - pb[i]
+    const na = pa[i] ?? 0
+    const nb = pb[i] ?? 0
+    if (na !== nb) return na - nb
   }
   return 0
 }
 
-async function postOnce<T>(
+async function sendRpc<T>(
   method: string,
   params?: Record<string, unknown>,
+  options?: RpcCallOptions,
   retried = false,
 ): Promise<T> {
   const body: JsonRpcRequest = { jsonrpc: '2.0', method, params, id: nextId++ }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (sessionId) headers['X-Transmission-Session-Id'] = sessionId
 
-  const resp = await fetch(RPC_URL, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  })
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS
+  const controller = new AbortController()
+  let timedOut = false
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, timeoutMs)
+      : null
 
-  if (resp.status === 409) {
-    if (retried) throw new RpcError('Handshake failed: repeated 409')
-    const newId = resp.headers.get('X-Transmission-Session-Id')
-    if (!newId) throw new RpcError('Handshake failed: no X-Transmission-Session-Id in 409')
-    sessionId = newId
-    handshakeRpcVersion = resp.headers.get('X-Transmission-Rpc-Version') ?? ''
-    // Replay the same request once with the fresh session id.
-    return postOnce<T>(method, params, true)
-  }
-
-  if (!resp.ok) {
-    throw new RpcError(`HTTP ${resp.status} ${resp.statusText}`)
+  const externalSignal = options?.signal
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
   }
 
-  const json = (await resp.json()) as JsonRpcResponse<T>
-  if (json.error) {
-    const detail = json.error.data?.error_string
-    throw new RpcError(
-      detail ? `${json.error.message} (${detail})` : json.error.message,
-      json.error.code,
-      json.error.data,
-    )
+  let resp: Response
+  try {
+    resp = await fetch(RPC_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+
+    if (resp.status === 409) {
+      if (retried) throw new RpcError('Handshake failed: repeated 409')
+      const newId = resp.headers.get('X-Transmission-Session-Id')
+      if (!newId) throw new RpcError('Handshake failed: no X-Transmission-Session-Id in 409')
+      sessionId = newId
+      handshakeRpcVersion = resp.headers.get('X-Transmission-Rpc-Version') ?? ''
+      if (timer !== null) clearTimeout(timer)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+      // Replay the same request once with the fresh session id and a fresh timeout budget.
+      return sendRpc<T>(method, params, options, true)
+    }
+
+    if (!resp.ok) {
+      throw new RpcError(`HTTP ${resp.status} ${resp.statusText}`)
+    }
+
+    const json = (await resp.json()) as JsonRpcResponse<T>
+    if (json.error) {
+      const detail = json.error.data?.error_string
+      throw new RpcError(
+        detail ? `${json.error.message} (${detail})` : json.error.message,
+        json.error.code,
+        json.error.data,
+      )
+    }
+    if (json.result === undefined) {
+      throw new RpcError('Malformed RPC response: neither result nor error present')
+    }
+    return json.result
+  } catch (err) {
+    if (timedOut) {
+      throw new RpcError(`RPC request timed out after ${timeoutMs}ms (${method})`)
+    }
+    throw err
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
-  if (json.result === undefined) {
-    throw new RpcError('Malformed RPC response: neither result nor error present')
-  }
-  return json.result
 }
 
 /**
- * One logical RPC call. postOnce replays the request at most once after a
- * 409 handshake, so an infinite 409 ping-pong is impossible.
+ * Execute one JSON-RPC 2.0 call. Replays at most once after a 409 session-id
+ * handshake and aborts hung requests after `options.timeoutMs` (default 20s).
  */
 export async function rpcCall<T = unknown>(
   method: string,
   params?: Record<string, unknown>,
+  options?: RpcCallOptions,
 ): Promise<T> {
-  // postOnce already replays after a 409; a second failure is final.
-  return postOnce<T>(method, params)
+  return sendRpc<T>(method, params, options)
 }
 
 // ---------------------------------------------------------------------------
-// Typed method wrappers
+// Typed method wrappers & field sets
 // ---------------------------------------------------------------------------
 
 /** Fields fetched for the main torrent list (full and incremental polls). */
@@ -139,7 +190,6 @@ export const TORRENT_LIST_FIELDS = [
   'percent_done',
   'added_date',
   'tracker_stats',
-  'tracker_list',
   'left_until_done',
   'rate_download',
   'rate_upload',
@@ -159,19 +209,34 @@ export const TORRENT_LIST_FIELDS = [
   'labels',
 ] as const
 
-/** Extra fields fetched on demand for the detail panel. */
-export const TORRENT_DETAIL_FIELDS = [
-  'file_stats',
-  'files',
-  'peers',
+/** Static metadata fields for the General detail tab (immutable once metadata arrives). */
+export const DETAIL_GENERAL_STATIC_FIELDS = [
   'piece_count',
   'piece_size',
-  'pieces',
   'comment',
   'creator',
   'date_created',
   'is_private',
-  'metadata_percent_complete',
+] as const
+
+/** Dynamic fields for the General detail tab (refreshed on poll). */
+export const DETAIL_GENERAL_LIVE_FIELDS = ['pieces', 'metadata_percent_complete'] as const
+
+/** Fields for the Trackers detail tab (`tracker_list` is fetched on demand, not in list polls). */
+export const DETAIL_TRACKERS_FIELDS = ['tracker_stats', 'tracker_list'] as const
+
+/** Static file-tree descriptors (fetched once per torrent when Files tab opens). */
+export const DETAIL_FILES_STATIC_FIELDS = ['files'] as const
+
+/** Dynamic per-file progress/wanted/priority stats (refreshed on poll when Files tab is active). */
+export const DETAIL_FILES_LIVE_FIELDS = ['file_stats'] as const
+
+/** Connected peers list (refreshed on poll when Peers tab is active). */
+export const DETAIL_PEERS_FIELDS = ['peers'] as const
+
+/** Per-torrent bandwidth/seeding option fields (fetched when Options tab opens). */
+export const DETAIL_OPTIONS_FIELDS = [
+  'honors_session_limits',
   'download_limit',
   'download_limited',
   'upload_limit',
@@ -181,8 +246,17 @@ export const TORRENT_DETAIL_FIELDS = [
   'seed_idle_limit',
   'seed_idle_mode',
   'peer_limit',
-  'honors_session_limits',
-  'bandwidth_priority',
+] as const
+
+/** Complete union of on-demand detail fields (default fallback for `refreshOne`). */
+export const TORRENT_DETAIL_FIELDS = [
+  ...DETAIL_FILES_LIVE_FIELDS,
+  ...DETAIL_FILES_STATIC_FIELDS,
+  ...DETAIL_PEERS_FIELDS,
+  ...DETAIL_GENERAL_STATIC_FIELDS,
+  ...DETAIL_GENERAL_LIVE_FIELDS,
+  'tracker_list',
+  ...DETAIL_OPTIONS_FIELDS,
 ] as const
 
 export function torrentGet(
@@ -194,7 +268,7 @@ export function torrentGet(
 
 export function torrentSet(
   ids: number[],
-  params: Record<string, unknown>,
+  params: TorrentSetParams,
 ): Promise<Record<string, never>> {
   return rpcCall('torrent_set', { ids, ...params })
 }
@@ -263,8 +337,8 @@ export function sessionGet(fields?: string[]): Promise<SessionConfig> {
   return rpcCall('session_get', fields ? { fields } : {})
 }
 
-export function sessionSet(params: Record<string, unknown>): Promise<Record<string, never>> {
-  return rpcCall('session_set', params)
+export function sessionSet(params: SessionSetParams): Promise<Record<string, never>> {
+  return rpcCall('session_set', params as Record<string, unknown>)
 }
 
 export function sessionStats(): Promise<SessionStats> {
@@ -276,17 +350,11 @@ export function freeSpace(path: string): Promise<FreeSpace> {
 }
 
 export function portTest(ipProtocol?: 'ipv4' | 'ipv6'): Promise<PortTestResult> {
-  return rpcCall('port_test', ipProtocol ? { ip_protocol: ipProtocol } : {})
+  return rpcCall('port_test', ipProtocol ? { ip_protocol: ipProtocol } : {}, { timeoutMs: 60_000 })
 }
 
 export function blocklistUpdate(): Promise<{ blocklist_size: number }> {
-  return rpcCall('blocklist_update')
+  return rpcCall('blocklist_update', undefined, { timeoutMs: 60_000 })
 }
 
-/** Perform the initial handshake and return the RPC protocol semver seen. */
-export async function handshake(): Promise<string> {
-  await sessionGet(['version', 'rpc_version_semver'])
-  return handshakeRpcVersion
-}
-
-export type { Torrent }
+export type { SessionSetParams, Torrent, TorrentSetParams }

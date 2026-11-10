@@ -10,7 +10,7 @@
 export function parseTrackerList(text: string): string[][] {
   const tiers: string[][] = []
   let tier: string[] = []
-  for (const raw of text.split('\n')) {
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
     if (line === '') {
       if (tier.length > 0) {
@@ -44,17 +44,35 @@ export function addTrackers(text: string, urls: string[]): string {
 
 /** Remove the given URLs wherever they appear; empty tiers are dropped. */
 export function removeTrackers(text: string, urls: string[]): string {
-  const drop = new Set(urls)
+  const drop = new Set(urls.map((u) => u.trim()).filter((u) => u !== ''))
   const tiers = parseTrackerList(text)
     .map((tier) => tier.filter((u) => !drop.has(u)))
     .filter((tier) => tier.length > 0)
   return serializeTrackerList(tiers)
 }
 
-/** Replace one URL with another (in place, keeping its tier/position). */
+/**
+ * Replace one URL with another (in place, keeping its tier/position) while
+ * deduplicating across tiers if `newUrl` already exists elsewhere in the list.
+ * Empty `newUrl` removes `oldUrl` cleanly instead of inserting a blank line.
+ */
 export function replaceTracker(text: string, oldUrl: string, newUrl: string): string {
-  const tiers = parseTrackerList(text).map((tier) =>
-    tier.map((u) => (u === oldUrl ? newUrl.trim() : u)),
-  )
+  const target = newUrl.trim()
+  const source = oldUrl.trim()
+  if (target === '') return removeTrackers(text, [source])
+
+  const seen = new Set<string>()
+  const tiers: string[][] = []
+  for (const tier of parseTrackerList(text)) {
+    const nextTier: string[] = []
+    for (const u of tier) {
+      const mapped = u === source ? target : u
+      if (!seen.has(mapped)) {
+        seen.add(mapped)
+        nextTier.push(mapped)
+      }
+    }
+    if (nextTier.length > 0) tiers.push(nextTier)
+  }
   return serializeTrackerList(tiers)
 }

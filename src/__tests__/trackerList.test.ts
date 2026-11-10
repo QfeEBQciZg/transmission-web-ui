@@ -8,9 +8,12 @@ import {
 } from '../utils/trackerList'
 
 describe('parseTrackerList', () => {
-  it('splits tiers on blank lines and trims URLs', () => {
+  it('splits tiers on blank lines and trims URLs (LF and CRLF)', () => {
     expect(
       parseTrackerList('https://a/announce\n\nhttps://b/announce\nhttps://c/announce\n'),
+    ).toEqual([['https://a/announce'], ['https://b/announce', 'https://c/announce']])
+    expect(
+      parseTrackerList('https://a/announce\r\n\r\nhttps://b/announce\r\nhttps://c/announce\r\n'),
     ).toEqual([['https://a/announce'], ['https://b/announce', 'https://c/announce']])
   })
 
@@ -55,5 +58,18 @@ describe('replaceTracker', () => {
     const text = 'https://a\n\nhttps://b\nhttps://c'
     expect(replaceTracker(text, 'https://b', 'https://d')).toBe('https://a\n\nhttps://d\nhttps://c')
     expect(replaceTracker(text, 'https://missing', 'https://d')).toBe(text)
+  })
+
+  it('deduplicates when newUrl already exists in the same or another tier', () => {
+    const sameTier = 'https://a\nhttps://b'
+    expect(replaceTracker(sameTier, 'https://b', 'https://a')).toBe('https://a')
+
+    const crossTier = 'https://a\n\nhttps://b'
+    expect(replaceTracker(crossTier, 'https://b', 'https://a')).toBe('https://a')
+    expect(replaceTracker(crossTier, 'https://a', 'https://b')).toBe('https://b')
+  })
+
+  it('treats empty newUrl as clean removal without leaving blank lines', () => {
+    expect(replaceTracker('https://a\nhttps://b', 'https://a', '   ')).toBe('https://b')
   })
 })

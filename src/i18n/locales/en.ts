@@ -116,6 +116,7 @@ export default {
     rename: {
       title: 'Rename',
       label: 'New name',
+      invalidName: 'Name cannot be empty or contain path separators (/ or \\)',
     },
     remove: {
       title: 'Remove Torrents',
@@ -146,6 +147,7 @@ export default {
       affected: '{count} torrent(s) will be affected',
       notFound: 'No torrent uses this tracker.',
       done: 'Done: replaced in {count} torrent(s)',
+      partialFailed: 'Replaced in {ok} torrent(s), {fail} failed: {msg}',
     },
     config: {
       title: 'Settings',
@@ -158,7 +160,6 @@ export default {
         more: 'More',
         labels: 'User Labels',
       },
-      placeholder: 'This tab is not implemented yet',
       basic: {
         downloadDir: 'Download folder',
         freeSpace: '{size} free',
@@ -243,6 +244,7 @@ export default {
         autoRefresh: 'Auto-refresh the torrent list',
         refreshInterval: 'Refresh interval (seconds)',
         pageSize: 'Rows per page',
+        showPeerFlags: 'Show peer country flags (queries ipwho.is & flagcdn.com)',
         defaultTrackers: 'Default trackers',
         defaultTrackersHint: 'Added automatically to new torrents, one per line',
       },
@@ -260,6 +262,8 @@ export default {
       },
       footer: {
         restoreDefaults: 'Restore Defaults',
+        restoreConfirm: 'Restore all UI preferences to defaults?',
+        restored: 'Defaults restored',
         importConfig: 'Import',
         exportConfig: 'Export',
         save: 'Save',
@@ -345,6 +349,8 @@ export default {
     private: 'Private Torrent',
     error: 'Error',
     pieces: 'Piece Completeness',
+    pieceHave: 'Available',
+    pieceMissing: 'Missing',
     labels: 'Labels',
     yes: 'Yes',
     no: 'No',
@@ -445,5 +451,7 @@ export default {
     addFailed: 'Add failed: {msg}',
     addBatchResult: 'Done: {added} added, {duplicated} duplicate(s), {failed} failed',
     actionFailed: 'Action failed: {msg}',
+    retry: 'Retry',
+    pollDisconnected: 'Polling failed: {msg}',
   },
 }

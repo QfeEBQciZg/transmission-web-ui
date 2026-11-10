@@ -238,7 +238,40 @@ export interface SessionConfig {
     memory_units: string[]
     memory_bytes: number
   }
-  [key: string]: unknown
+}
+
+/** Read-only keys returned by `session_get` that must not be sent to `session_set`. */
+export type ReadOnlySessionKeys =
+  'version' | 'rpc_version_semver' | 'session_id' | 'config_dir' | 'blocklist_size' | 'units'
+
+/** Mutable session fields accepted by `session_set`. */
+export type SessionSetParams = Partial<Omit<SessionConfig, ReadOnlySessionKeys>>
+
+/** Mutable per-torrent parameters accepted by `torrent_set` (excluding `ids`). */
+export interface TorrentSetParams {
+  bandwidth_priority?: number
+  download_limit?: number
+  download_limited?: boolean
+  files_unwanted?: number[]
+  files_wanted?: number[]
+  group?: string
+  honors_session_limits?: boolean
+  labels?: string[]
+  location?: string
+  peer_limit?: number
+  priority_high?: number[]
+  priority_low?: number[]
+  priority_normal?: number[]
+  queue_position?: number
+  seed_idle_limit?: number
+  seed_idle_mode?: number
+  seed_ratio_limit?: number
+  seed_ratio_mode?: number
+  sequential_download?: boolean
+  sequential_download_from_piece?: number
+  tracker_list?: string
+  upload_limit?: number
+  upload_limited?: boolean
 }
 
 export interface StatsBlock {

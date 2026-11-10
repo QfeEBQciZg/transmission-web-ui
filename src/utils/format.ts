@@ -75,8 +75,18 @@ export function sortRatioValue(ratio: number): number {
   return ratio
 }
 
+export type StatusI18nKey =
+  | 'stopped'
+  | 'check_wait'
+  | 'check'
+  | 'download_wait'
+  | 'download'
+  | 'seed_wait'
+  | 'seed'
+  | 'unknown'
+
 /** Human-readable key for a torrent status code (i18n lookup key, not text). */
-export function statusKey(status: TorrentStatusCode | number): string {
+export function statusKey(status: TorrentStatusCode | number): StatusI18nKey {
   switch (status) {
     case TorrentStatus.stopped:
       return 'stopped'
@@ -287,8 +297,7 @@ export function labelColorStyle(name: string): LabelColorStyle {
 }
 
 /**
- * Deterministic color for a label name.
- * Uses high-entropy hashing + golden ratio hue dispersion with adaptive lightness.
+ * Text color for a label name from the sequential 16-color palette with adaptive lightness.
  * Pure UI: native RPC labels carry no color.
  */
 export function labelColor(name: string): string {
