@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { AnnounceState, TorrentStatus, type Torrent } from '../api/types'
-import { TORRENT_LIST_FIELDS, torrentGet } from '../api/rpc'
+import { freeSpace, TORRENT_LIST_FIELDS, torrentGet } from '../api/rpc'
+import { useSessionStore } from '../stores/session'
 import {
   __resetPollingForTests,
   buildFolderTree,
@@ -10,14 +11,15 @@ import {
   useTorrentsStore,
   type TorrentRow,
 } from '../stores/torrents'
-import { makeTorrent, makeTrackerStat } from './helpers'
+import { makeSessionConfig, makeTorrent, makeTrackerStat } from './helpers'
 
 vi.mock('../api/rpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/rpc')>()
-  return { ...actual, torrentGet: vi.fn() }
+  return { ...actual, torrentGet: vi.fn(), freeSpace: vi.fn() }
 })
 
 const torrentGetMock = vi.mocked(torrentGet)
+const freeSpaceMock = vi.mocked(freeSpace)
 
 function asRow(t: Torrent): TorrentRow {
   return { ...t, ...deriveTorrent(t) }
@@ -27,6 +29,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   __resetPollingForTests()
   torrentGetMock.mockReset()
+  freeSpaceMock.mockReset()
+  freeSpaceMock.mockResolvedValue({ path: '/downloads', size_bytes: 1024, total_size: 4096 })
 })
 
 describe('deriveTorrent', () => {
@@ -256,6 +260,46 @@ describe('torrents store refresh', () => {
     expect(store.all[3].name).toBe('fedora.iso')
   })
 
+  it('preserves concurrent refreshOne detail merges that resolve during incremental newIds backfill', async () => {
+    const store = useTorrentsStore()
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1, name: 'ubuntu.iso' })],
+    })
+    await store.refresh()
+
+    // Incremental poll returns updated id 1 + unknown id 2 -> triggers a second torrentGet for [2].
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1, rate_download: 512 }), makeTorrent({ id: 2 })],
+    })
+    let resolveBackfill!: (val: { torrents: Torrent[] }) => void
+    torrentGetMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBackfill = resolve
+        }),
+    )
+
+    const incPromise = store.refresh()
+    // Wait until incremental poll reaches the newIds backfill await.
+    await vi.waitFor(() => expect(typeof resolveBackfill).toBe('function'))
+
+    // While backfill for [2] is in flight, refreshOne(1) resolves with detail fields.
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [{ id: 1, comment: 'concurrent-detail', tracker_list: 'https://t/a' } as Torrent],
+    })
+    await store.refreshOne(1, ['comment', 'tracker_list'])
+    expect(store.all[1].comment).toBe('concurrent-detail')
+
+    // Now finish the backfill; id 1 must retain both the incremental list update AND concurrent detail fields.
+    resolveBackfill({ torrents: [makeTorrent({ id: 2, name: 'debian.iso' })] })
+    await incPromise
+
+    expect(store.all[1].rate_download).toBe(512)
+    expect(store.all[1].comment).toBe('concurrent-detail')
+    expect(store.all[1].tracker_list).toBe('https://t/a')
+    expect(store.all[2].name).toBe('debian.iso')
+  })
+
   it('re-fetches everything when needFullRefresh is set again', async () => {
     const store = useTorrentsStore()
     torrentGetMock.mockResolvedValue({ torrents: [makeTorrent({ id: 1 })] })
@@ -263,6 +307,72 @@ describe('torrents store refresh', () => {
     store.needFullRefresh = true
     await store.refresh()
     expect(torrentGetMock).toHaveBeenLastCalledWith(TORRENT_LIST_FIELDS)
+  })
+
+  it('memoizes unchanged TorrentRow instances across incremental polls and skips all reassignment on idle polls', async () => {
+    const store = useTorrentsStore()
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [
+        makeTorrent({ id: 1, rate_download: 0 }),
+        makeTorrent({ id: 2, name: 'arch.iso' }),
+      ],
+    })
+    await store.refresh()
+
+    const initialAllRef = store.all
+    const row1Before = store.rows.find((r) => r.id === 1)!
+    const row2Before = store.rows.find((r) => r.id === 2)!
+
+    // Idle incremental poll: zero changes -> store.all reference stays identical.
+    torrentGetMock.mockResolvedValueOnce({ torrents: [], removed: [] })
+    await store.refresh()
+    expect(store.all).toBe(initialAllRef)
+    expect(store.rows.find((r) => r.id === 2)).toBe(row2Before)
+
+    // Partial incremental poll: id 1 updates, id 2 stays memoized via WeakMap.
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1, rate_download: 2048 })],
+    })
+    await store.refresh()
+    const row1After = store.rows.find((r) => r.id === 1)!
+    const row2After = store.rows.find((r) => r.id === 2)!
+    expect(row1After).not.toBe(row1Before)
+    expect(row1After.rate_download).toBe(2048)
+    expect(row2After).toBe(row2Before)
+  })
+
+  it('throttles free_space refresh to once per 30s during active incremental downloads', async () => {
+    vi.useFakeTimers()
+    try {
+      const session = useSessionStore()
+      session.session = makeSessionConfig({ download_dir: '/downloads' })
+      const store = useTorrentsStore()
+
+      // Full refresh triggers initial freeSpace once.
+      torrentGetMock.mockResolvedValueOnce({
+        torrents: [makeTorrent({ id: 1, rate_download: 1024 })],
+      })
+      await store.refresh()
+      expect(freeSpaceMock).toHaveBeenCalledTimes(1)
+
+      // 10s later: active incremental download is throttled (< 30s).
+      await vi.advanceTimersByTimeAsync(10_000)
+      torrentGetMock.mockResolvedValueOnce({
+        torrents: [makeTorrent({ id: 1, rate_download: 2048 })],
+      })
+      await store.refresh()
+      expect(freeSpaceMock).toHaveBeenCalledTimes(1)
+
+      // 25s more (total 35s >= 30s): active incremental download refreshes freeSpace.
+      await vi.advanceTimersByTimeAsync(25_000)
+      torrentGetMock.mockResolvedValueOnce({
+        torrents: [makeTorrent({ id: 1, rate_download: 4096 })],
+      })
+      await store.refresh()
+      expect(freeSpaceMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('prevents duplicate polling chains when restarted while a refresh is in flight', async () => {

@@ -218,18 +218,67 @@ describe('selection-driven actions', () => {
     expect(torrentSetMock).toHaveBeenNthCalledWith(2, [2], { labels: ['x', 'z', 'w'] })
     expect(torrentGetMock).toHaveBeenCalledWith(TORRENT_LIST_FIELDS)
   })
+
+  it('updateLabels skips unchanged torrents and makes zero RPC calls when nothing changed', async () => {
+    expect(
+      computeLabelUpdates(
+        [
+          { id: 1, labels: ['x', 'w'] },
+          { id: 2, labels: ['x'] },
+        ],
+        ['x'],
+        ['x', 'w'],
+      ),
+    ).toEqual([{ ids: [2], labels: ['x', 'w'] }])
+
+    const store = await seed([
+      makeTorrent({ id: 1, labels: ['x', 'y'] }),
+      makeTorrent({ id: 2, labels: ['x', 'z'] }),
+    ])
+    torrentGetMock.mockClear()
+    await store.updateLabels([1, 2], ['x'], ['x'])
+    expect(torrentSetMock).not.toHaveBeenCalled()
+    expect(torrentGetMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('selection & full-refresh bookkeeping', () => {
-  it('records the last poll error and clears it on the next success', async () => {
+  it('records consecutive poll failures and resets on recovery', async () => {
     const store = await seed([makeTorrent({ id: 1 })])
+    expect(store.consecutivePollFailures).toBe(0)
+
     torrentGetMock.mockRejectedValueOnce(new Error('Failed to fetch'))
     await expect(store.refresh()).rejects.toThrow('Failed to fetch')
     expect(store.lastPollError).toBe('Failed to fetch')
+    expect(store.consecutivePollFailures).toBe(1)
+
+    torrentGetMock.mockRejectedValueOnce(new Error('Timeout'))
+    await expect(store.refresh()).rejects.toThrow('Timeout')
+    expect(store.lastPollError).toBe('Timeout')
+    expect(store.consecutivePollFailures).toBe(2)
 
     torrentGetMock.mockResolvedValueOnce({ torrents: [makeTorrent({ id: 1 })] })
     await store.refresh()
     expect(store.lastPollError).toBe('')
+    expect(store.consecutivePollFailures).toBe(0)
+  })
+
+  it('clears checked selection when switching to a different filter, keeping selection on identical filter', async () => {
+    const store = await seed([makeTorrent({ id: 1 }), makeTorrent({ id: 2 })])
+    store.setFilter({ type: 'folder', value: '/downloads' })
+    store.setSelection([1, 2])
+
+    // Re-applying the exact same filter keeps selection intact.
+    store.setFilter({ type: 'folder', value: '/downloads' })
+    expect(store.selectedIds).toEqual([1, 2])
+
+    // Switching value or type clears invisible selection.
+    store.setFilter({ type: 'folder', value: '/movies' })
+    expect(store.selectedIds).toEqual([])
+
+    store.setSelection([1])
+    store.setFilter({ type: 'seeding' })
+    expect(store.selectedIds).toEqual([])
   })
 
   it('prunes checked ids and selectedId that disappear from the daemon', async () => {
@@ -247,17 +296,34 @@ describe('selection & full-refresh bookkeeping', () => {
     torrentGetMock.mockResolvedValueOnce({
       torrents: [{ id: 1, comment: 'official' } as Torrent],
     })
-    const merged = await store.refreshOne(1, ['comment'])
-    expect(merged?.name).toBe('ubuntu.iso')
-    expect(merged?.comment).toBe('official')
+    await store.refreshOne(1, ['comment'])
+    expect(store.all[1]?.name).toBe('ubuntu.iso')
+    expect(store.all[1]?.comment).toBe('official')
 
     // Torrent 99 does not exist in store.all (e.g. deleted while detail fetch was in flight).
     torrentGetMock.mockResolvedValueOnce({
       torrents: [{ id: 99, comment: 'stale' } as Torrent],
     })
-    const ghost = await store.refreshOne(99, ['comment'])
-    expect(ghost).toBeNull()
+    await store.refreshOne(99, ['comment'])
     expect(store.all[99]).toBeUndefined()
+  })
+
+  it('preserves previously loaded detail fields across a subsequent full refresh', async () => {
+    const store = await seed([makeTorrent({ id: 1, name: 'ubuntu.iso' })])
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [{ id: 1, comment: 'official-iso', pieces: 'AAAA' } as Torrent],
+    })
+    await store.refreshOne(1, ['comment', 'pieces'])
+    expect(store.all[1]?.comment).toBe('official-iso')
+
+    store.needFullRefresh = true
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1, name: 'ubuntu.iso', rate_upload: 42 })],
+    })
+    await store.refresh()
+    expect(store.all[1]?.rate_upload).toBe(42)
+    expect(store.all[1]?.comment).toBe('official-iso')
+    expect(store.all[1]?.pieces).toBe('AAAA')
   })
 
   it('forces a full refetch when the daemon torrent count changes', async () => {
@@ -306,5 +372,39 @@ describe('selection & full-refresh bookkeeping', () => {
     await first
 
     expect(store.all[1].rate_download).toBe(500)
+  })
+
+  it('preserves needFullRefresh when requestRefresh(true) arrives during an in-flight full poll', async () => {
+    const store = useTorrentsStore()
+    sessionStatsMock.mockResolvedValue(makeStats(2))
+
+    let resolveInitialFull!: (val: { torrents: Torrent[] }) => void
+    torrentGetMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitialFull = resolve
+        }),
+    )
+    // Follow-up full poll after torrent 2 was removed mid-flight.
+    torrentGetMock.mockResolvedValueOnce({
+      torrents: [makeTorrent({ id: 1 })],
+    })
+
+    const initial = store.refresh()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Remove torrent 2 while the first full fetch is still in flight.
+    await store.remove([2], false)
+    sessionStatsMock.mockResolvedValue(makeStats(1))
+
+    resolveInitialFull({
+      torrents: [makeTorrent({ id: 1 }), makeTorrent({ id: 2 })],
+    })
+    await initial
+
+    expect(torrentGetMock).toHaveBeenNthCalledWith(1, TORRENT_LIST_FIELDS)
+    expect(torrentGetMock).toHaveBeenNthCalledWith(2, TORRENT_LIST_FIELDS)
+    expect(Object.keys(store.all)).toEqual(['1'])
   })
 })
