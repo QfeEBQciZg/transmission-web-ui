@@ -87,17 +87,22 @@ EOF
 # Helpers
 # ---------------------------------------------------------------------------
 
-# ver_ge A B → success when version A >= version B (numeric, dot-separated)
+# ver_ge A B → success when version A >= version B (numeric, dot-separated; strips pre-release suffixes)
 ver_ge() {
-  local a1 a2 a3 b1 b2 b3
-  a1=$(echo "$1" | cut -d. -f1)
-  a2=$(echo "$1" | cut -d. -f2)
-  a3=$(echo "$1" | cut -d. -f3)
-  b1=$(echo "$2" | cut -d. -f1)
-  b2=$(echo "$2" | cut -d. -f2)
-  b3=$(echo "$2" | cut -d. -f3)
-  a1=${a1:-0}; a2=${a2:-0}; a3=${a3%%[^0-9]*}; a3=${a3:-0}
-  b1=${b1:-0}; b2=${b2:-0}; b3=${b3%%[^0-9]*}; b3=${b3:-0}
+  local va="${1%%[-+]*}" vb="${2%%[-+]*}"
+  local a1=0 a2=0 a3=0 b1=0 b2=0 b3=0
+  IFS=. read -r a1 a2 a3 _ <<EOF
+$va
+EOF
+  IFS=. read -r b1 b2 b3 _ <<EOF
+$vb
+EOF
+  a1=${a1%%[^0-9]*}; a1=${a1:-0}
+  a2=${a2%%[^0-9]*}; a2=${a2:-0}
+  a3=${a3%%[^0-9]*}; a3=${a3:-0}
+  b1=${b1%%[^0-9]*}; b1=${b1:-0}
+  b2=${b2%%[^0-9]*}; b2=${b2:-0}
+  b3=${b3%%[^0-9]*}; b3=${b3:-0}
   [ "$a1" -gt "$b1" ] && return 0
   [ "$a1" -lt "$b1" ] && return 1
   [ "$a2" -gt "$b2" ] && return 0
@@ -290,6 +295,8 @@ resolve_source() {
     [ "$actual_hash" = "$expected_hash" ] ||
       die "SHA-256 checksum mismatch for $archive_name (expected $expected_hash, got $actual_hash)."
     log "SHA-256 checksum verified."
+  else
+    log "WARN: Could not derive sha256sums.txt URL for custom --url; skipping SHA-256 verification."
   fi
 
   # Extract tar.gz or zip
@@ -325,8 +332,9 @@ get_ui_version() {
     if [ -n "$v" ]; then echo "$v"; return; fi
     v=$(sed -n 's/.*<meta[[:space:]][^>]*content=["'\'']\([^"'\'']*\)["'\''][^>]*name=["'\'']version["'\''][^>]*>.*/\1/p' "$dir/index.html" | head -n 1)
     if [ -n "$v" ]; then echo "$v"; return; fi
-    # Fallback for earlier builds of this UI (such as initial v0.1.0 release without meta tag)
-    if grep -q "Transmission Web UI" "$dir/index.html" 2>/dev/null; then
+    # Fallback for earlier v0.1.0 builds without meta tag: require both title and Vue root mount
+    if grep -q "<title>Transmission Web UI</title>" "$dir/index.html" 2>/dev/null &&
+      { grep -q 'id="app"' "$dir/index.html" 2>/dev/null || [ -f "$dir/index.original.html" ]; }; then
       echo "0.1.0"
       return
     fi
@@ -360,6 +368,32 @@ maybe_chown() {
     log "WARN: chown to $uid${gid:+:$gid} failed (continuing)."
 }
 
+MANIFEST_FILE=".twui-manifest"
+
+# Remove files previously installed by this script (recorded in .twui-manifest)
+# so hashed bundles do not accumulate across upgrades or linger after --restore.
+purge_installed_files() {
+  local dir="$1"
+  local manifest="$dir/$MANIFEST_FILE"
+  if [ -f "$manifest" ] && [ ! -L "$manifest" ]; then
+    local rel
+    while IFS= read -r rel || [ -n "$rel" ]; do
+      case "$rel" in
+        "" | /* | ./* | *..* | "$MANIFEST_FILE" | */"$MANIFEST_FILE" | index.original.html | */index.original.html | favicon.original.ico | */favicon.original.ico)
+          continue
+          ;;
+      esac
+      if [ -f "$dir/$rel" ] && [ ! -L "$dir/$rel" ]; then
+        rm -f "$dir/$rel"
+      fi
+    done < "$manifest"
+    rm -f "$manifest"
+    rmdir "$dir/assets" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
 do_install() {
   local src="$1"
   local installed_ver="${2:-}"
@@ -386,7 +420,13 @@ do_install() {
     log "Installing into $TARGET_DIR ..."
   fi
 
+  if ! purge_installed_files "$TARGET_DIR" && [ -n "$installed_ver" ]; then
+    # Upgrade from a pre-manifest release (v0.1.0–v0.1.3): prune old hashed bundles.
+    rm -f "$TARGET_DIR"/assets/index-* 2>/dev/null || true
+  fi
+
   cp -R "$src/." "$TARGET_DIR/"
+  (cd "$src" && find . -type f | sed 's|^\./||' | sort) > "$TARGET_DIR/$MANIFEST_FILE"
   chmod -R a+rX "$TARGET_DIR" 2>/dev/null || true
   maybe_chown
 
@@ -405,11 +445,15 @@ do_install() {
 do_restore() {
   [ -f "$TARGET_DIR/index.original.html" ] ||
     die "No index.original.html in $TARGET_DIR — nothing to restore."
+  if ! purge_installed_files "$TARGET_DIR"; then
+    rm -f "$TARGET_DIR"/assets/index-* "$TARGET_DIR/version.json" "$TARGET_DIR/favicon.svg" 2>/dev/null || true
+    rmdir "$TARGET_DIR/assets" 2>/dev/null || true
+  fi
   mv "$TARGET_DIR/index.original.html" "$TARGET_DIR/index.html"
   if [ -f "$TARGET_DIR/favicon.original.ico" ]; then
     mv "$TARGET_DIR/favicon.original.ico" "$TARGET_DIR/favicon.ico"
   fi
-  log "Stock UI restored in $TARGET_DIR (our other files are now unreferenced and may be removed)."
+  log "Stock UI restored in $TARGET_DIR."
 }
 
 # ---------------------------------------------------------------------------
