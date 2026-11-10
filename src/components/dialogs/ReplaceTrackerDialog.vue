@@ -2,8 +2,9 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { torrentSet } from '../../api/rpc'
+import { torrentGet, torrentSet } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
+import { getErrorMessage } from '../../utils/error'
 import { replaceTracker } from '../../utils/trackerList'
 
 /** Batch-replace a tracker URL across ALL torrents (tracker_list rewrite). */
@@ -27,7 +28,7 @@ const oldOptions = computed(() => {
   return [...set].sort()
 })
 
-/** Torrents whose tracker_list contains the old URL. */
+/** Torrents whose tracker_stats contain the old URL. */
 const affected = computed(() => {
   if (!oldUrl.value) return []
   return Object.values(torrents.all).filter((row) =>
@@ -35,7 +36,16 @@ const affected = computed(() => {
   )
 })
 
+const canSubmit = computed(() => {
+  const replacement = newUrl.value.trim()
+  return affected.value.length > 0 && replacement !== '' && replacement !== oldUrl.value.trim()
+})
+
 function open(): void {
+  if (running.value) {
+    visible.value = true
+    return
+  }
   oldUrl.value = ''
   newUrl.value = ''
   progress.value = ''
@@ -44,25 +54,63 @@ function open(): void {
 
 defineExpose({ open })
 
+function onBeforeClose(done: () => void): void {
+  if (running.value) return
+  done()
+}
+
 async function submit(): Promise<void> {
   const targets = affected.value
+  const targetOldUrl = oldUrl.value.trim()
   const replacement = newUrl.value.trim()
-  if (targets.length === 0 || replacement === '' || running.value) return
+  if (targets.length === 0 || replacement === '' || replacement === targetOldUrl || running.value) {
+    return
+  }
   running.value = true
+  progress.value = ''
   try {
+    const targetIds = targets.map((r) => r.id)
+    const resp = await torrentGet(['id', 'tracker_list'], targetIds)
+    const listById = new Map<number, string>()
+    for (const item of resp.torrents) {
+      listById.set(item.id, item.tracker_list ?? '')
+    }
+
     let done = 0
+    let ok = 0
+    let fail = 0
+    let firstErrMsg = ''
+
     for (const row of targets) {
       progress.value = `${++done}/${targets.length}`
-      const rewritten = replaceTracker(row.tracker_list ?? '', oldUrl.value, replacement)
-      await torrentSet([row.id], { tracker_list: rewritten })
+      const currentList = listById.get(row.id)
+      if (currentList === undefined) continue
+      const rewritten = replaceTracker(currentList, oldUrl.value, replacement)
+      try {
+        await torrentSet([row.id], { tracker_list: rewritten })
+        ok++
+      } catch (e) {
+        fail++
+        if (!firstErrMsg) firstErrMsg = getErrorMessage(e)
+      }
     }
-    ElMessage.success(t('dialog.replaceTracker.done', { count: targets.length }))
-    torrents.clearSelection()
-    visible.value = false
-    torrents.needFullRefresh = true
-    await torrents.refresh()
+
+    if (ok > 0) {
+      await torrents.requestRefresh(true)
+    }
+
+    if (fail === 0) {
+      ElMessage.success(t('dialog.replaceTracker.done', { count: ok }))
+      torrents.clearSelection()
+      visible.value = false
+    } else if (ok > 0) {
+      ElMessage.warning(t('dialog.replaceTracker.partialFailed', { ok, fail, msg: firstErrMsg }))
+      visible.value = false
+    } else {
+      ElMessage.error(t('message.actionFailed', { msg: firstErrMsg }))
+    }
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     running.value = false
   }
@@ -70,16 +118,24 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('dialog.replaceTracker.title')" width="520px">
+  <el-dialog
+    v-model="visible"
+    :title="t('dialog.replaceTracker.title')"
+    width="520px"
+    :close-on-click-modal="!running"
+    :close-on-press-escape="!running"
+    :show-close="!running"
+    :before-close="onBeforeClose"
+  >
     <p class="tip">{{ t('dialog.replaceTracker.tip') }}</p>
-    <el-form label-width="100px" label-position="left">
+    <el-form label-width="100px" label-position="left" @submit.prevent="submit">
       <el-form-item :label="t('dialog.replaceTracker.old')">
-        <el-select v-model="oldUrl" filterable allow-create class="full">
+        <el-select v-model="oldUrl" :disabled="running" filterable allow-create class="full">
           <el-option v-for="u in oldOptions" :key="u" :value="u" :label="u" />
         </el-select>
       </el-form-item>
       <el-form-item :label="t('dialog.replaceTracker.new')">
-        <el-input v-model="newUrl" />
+        <el-input v-model="newUrl" :disabled="running" />
       </el-form-item>
       <el-form-item label=" ">
         <span v-if="oldUrl" :class="affected.length > 0 ? 'ok' : 'none'">
@@ -93,13 +149,10 @@ async function submit(): Promise<void> {
     </el-form>
     <template #footer>
       <span class="progress">{{ progress }}</span>
-      <el-button @click="visible = false">{{ t('dialog.common.cancel') }}</el-button>
-      <el-button
-        type="primary"
-        :loading="running"
-        :disabled="affected.length === 0 || newUrl.trim() === ''"
-        @click="submit"
-      >
+      <el-button :disabled="running" @click="visible = false">{{
+        t('dialog.common.cancel')
+      }}</el-button>
+      <el-button type="primary" :loading="running" :disabled="!canSubmit" @click="submit">
         {{ t('dialog.common.ok') }}
       </el-button>
     </template>
@@ -118,11 +171,11 @@ async function submit(): Promise<void> {
 }
 
 .ok {
-  color: #67c23a;
+  color: var(--twui-status-seeding);
 }
 
 .none {
-  color: var(--twui-warning);
+  color: var(--twui-status-warning);
 }
 
 .progress {

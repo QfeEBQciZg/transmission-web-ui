@@ -1,29 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import { useLabelOptions } from '../../composables/useLabelOptions'
 import { useTorrentsStore } from '../../stores/torrents'
-import { useUiStore } from '../../stores/ui'
+import { getErrorMessage } from '../../utils/error'
 
 /** Set native labels on the selected torrents (differential update).
  *  Multi-selection initializes with the labels common to all selected
  *  and only applies added/removed diffs so non-shared labels stay intact. */
 const { t } = useI18n()
 const torrents = useTorrentsStore()
-const ui = useUiStore()
+const labelOptions = useLabelOptions()
 
 const visible = ref(false)
 const submitting = ref(false)
 const ids = ref<number[]>([])
 const initialLabels = ref<string[]>([])
 const labels = ref<string[]>([])
-
-const labelOptions = computed(() => {
-  const set = new Set<string>()
-  for (const l of torrents.labelCounts) set.add(l.name)
-  for (const l of ui.presetLabels) set.add(l)
-  return [...set].sort()
-})
 
 function open(): void {
   const rows = torrents.selectedTorrents
@@ -48,7 +42,7 @@ async function submit(): Promise<void> {
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     submitting.value = false
   }
@@ -57,7 +51,7 @@ async function submit(): Promise<void> {
 
 <template>
   <el-dialog v-model="visible" :title="t('dialog.labels.title')" width="480px">
-    <el-form label-position="top">
+    <el-form label-position="top" @submit.prevent="submit">
       <el-form-item :label="t('dialog.labels.current')">
         <el-select v-model="labels" multiple filterable allow-create class="full">
           <el-option v-for="l in labelOptions" :key="l" :value="l" :label="l" />

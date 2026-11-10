@@ -9,10 +9,16 @@
   --twui-bg: #ffffff;
   --twui-border: #dcdfe6;
   --twui-text: #303133;
+  --twui-text-primary: var(--twui-text);
   --twui-text-secondary: #909399;
-  --twui-progress: #67c23a;
   --twui-error: #f56c6c;
   --twui-warning: #e6a23c;
+  --twui-status-downloading: #409eff;
+  --twui-status-seeding: #67c23a;
+  --twui-status-checking: #e6a23c;
+  --twui-status-warning: #e6a23c;
+  --twui-status-error: #f56c6c;
+  --twui-status-stopped: #909399;
 }
 
 * {

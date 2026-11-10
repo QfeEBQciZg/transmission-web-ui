@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useUiStore } from '../../stores/ui'
+import { copyTextToClipboard } from '../../utils/error'
 
 /** Export UI config as JSON: show + download / copy. */
 const { t } = useI18n()
@@ -29,10 +30,9 @@ function download(): void {
 }
 
 async function copy(): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(json.value)
+  if (await copyTextToClipboard(json.value)) {
     ElMessage.success(t('message.copied'))
-  } catch {
+  } else {
     ElMessage.error(t('message.copyFailed'))
   }
 }

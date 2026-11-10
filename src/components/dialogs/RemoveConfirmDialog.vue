@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useTorrentsStore } from '../../stores/torrents'
+import { getErrorMessage } from '../../utils/error'
 
 /** Confirm removal of the selected torrents (optionally deleting local data). */
 const { t } = useI18n()
@@ -38,7 +39,7 @@ async function submit(): Promise<void> {
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     submitting.value = false
   }

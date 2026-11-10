@@ -6,6 +6,7 @@ import { TorrentStatus } from '../../api/types'
 import { torrentAction, torrentGet, torrentSetLocation } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
+import { getErrorMessage } from '../../utils/error'
 
 /**
  * Auto-match data folder: for each stopped, 0%-progress selected torrent,
@@ -18,6 +19,7 @@ const torrents = useTorrentsStore()
 const ui = useUiStore()
 
 const PROBE_TIMEOUT_MS = 10_000
+const PROBE_MAX_WAIT_MS = 60_000
 const PROBE_INTERVAL_MS = 1_000
 
 const visible = ref(false)
@@ -51,6 +53,10 @@ function candidates(): Candidate[] {
 }
 
 function open(): void {
+  if (running.value) {
+    visible.value = true
+    return
+  }
   if (torrents.selectedTorrents.length === 0) return
   dictionaryText.value = ui.folderDictionary.join('\n')
   log.value = []
@@ -59,39 +65,85 @@ function open(): void {
   doneCount.value = 0
   matchedCount.value = 0
   totalCount.value = 0
-  running.value = false
+  cancelled.value = false
   visible.value = true
 }
 
 defineExpose({ open })
 
+function onBeforeClose(done: () => void): void {
+  if (running.value) return
+  done()
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** Poll until verify shows progress (match), verify ends (no match), or timeout. */
+/**
+ * Poll until verify shows progress (match), verify ends (no match), or timeout/cancel.
+ * Queue wait time in `check_wait` does not burn the active verify window (`PROBE_TIMEOUT_MS`),
+ * bounded by `PROBE_MAX_WAIT_MS`. If aborted by timeout/cancel while still queued or
+ * checking, stops the torrent before returning so location changes do not race active verify.
+ */
 async function probe(id: number): Promise<boolean> {
-  const deadline = Date.now() + PROBE_TIMEOUT_MS
-  while (Date.now() < deadline && !cancelled.value) {
-    await sleep(PROBE_INTERVAL_MS)
-    const resp = await torrentGet(['percent_done', 'status'], [id])
-    const row = resp.torrents[0]
-    if (!row) return false
-    if (row.percent_done > 0) return true
-    if (row.status !== TorrentStatus.check && row.status !== TorrentStatus.check_wait) return false
+  const startAt = Date.now()
+  let activeElapsedMs = 0
+  let lastTickAt = startAt
+  let needStop = true
+
+  try {
+    while (
+      activeElapsedMs < PROBE_TIMEOUT_MS &&
+      Date.now() - startAt < PROBE_MAX_WAIT_MS &&
+      !cancelled.value
+    ) {
+      await sleep(PROBE_INTERVAL_MS)
+      const now = Date.now()
+      const dt = now - lastTickAt
+      lastTickAt = now
+      if (cancelled.value) break
+
+      const resp = await torrentGet(['percent_done', 'recheck_progress', 'status'], [id])
+      const row = resp.torrents[0]
+      if (!row) {
+        needStop = false
+        return false
+      }
+      if (row.percent_done > 0) {
+        needStop = false
+        return true
+      }
+      if (row.status !== TorrentStatus.check && row.status !== TorrentStatus.check_wait) {
+        needStop = false
+        return false
+      }
+      if (row.status === TorrentStatus.check) {
+        activeElapsedMs += dt
+      }
+    }
+    return false
+  } finally {
+    if (needStop) {
+      try {
+        await torrentAction('torrent_stop', [id])
+      } catch {
+        // Best effort before changing or restoring location.
+      }
+    }
   }
-  return false
 }
 
 async function run(): Promise<void> {
+  if (running.value) return
   const dirs = folders.value
   if (dirs.length === 0) {
     ElMessage.warning(t('dialog.autoMatch.needDictionary'))
     return
   }
   ui.setFolderDictionary(dirs)
-  const skipped = torrents.selectedTorrents.length - candidates().length
   const list = candidates()
+  const skipped = torrents.selectedTorrents.length - list.length
   if (skipped > 0) log.value.push(`- ${t('dialog.autoMatch.skipped')}: ${skipped}`)
   totalCount.value = list.length
   running.value = true
@@ -131,6 +183,8 @@ async function run(): Promise<void> {
       `— ${t('dialog.autoMatch.done', { matched: matchedCount.value, total: totalCount.value })}`,
     )
     await torrents.requestRefresh(true)
+  } catch (e) {
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     running.value = false
     currentTorrent.value = ''
@@ -144,7 +198,15 @@ function stop(): void {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('dialog.autoMatch.title')" width="600px">
+  <el-dialog
+    v-model="visible"
+    :title="t('dialog.autoMatch.title')"
+    width="600px"
+    :close-on-click-modal="!running"
+    :close-on-press-escape="!running"
+    :show-close="!running"
+    :before-close="onBeforeClose"
+  >
     <p class="tip">{{ t('dialog.autoMatch.tip') }}</p>
     <div class="counts">
       <span
@@ -153,7 +215,7 @@ function stop(): void {
       >
       <span>{{ t('dialog.autoMatch.folderCount') }}: {{ folders.length }}</span>
     </div>
-    <el-form label-position="top">
+    <el-form label-position="top" @submit.prevent>
       <el-form-item :label="t('dialog.autoMatch.dictionary')">
         <el-input v-model="dictionaryText" type="textarea" :rows="5" :disabled="running" />
       </el-form-item>

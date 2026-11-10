@@ -2,11 +2,27 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import type { Torrent } from '../../api/types'
+import { torrentGet } from '../../api/rpc'
 import { useTorrentsStore } from '../../stores/torrents'
+import { getErrorMessage } from '../../utils/error'
 
 /** Batch up/down speed limits (KB/s; unchecked = unlimited). */
 const { t } = useI18n()
 const torrents = useTorrentsStore()
+
+const SPEED_LIMIT_FIELDS = [
+  'id',
+  'download_limited',
+  'download_limit',
+  'upload_limited',
+  'upload_limit',
+] as const
+
+type LimitSnapshot = Pick<
+  Torrent,
+  'download_limited' | 'download_limit' | 'upload_limited' | 'upload_limit'
+>
 
 const visible = ref(false)
 const submitting = ref(false)
@@ -15,9 +31,13 @@ const downLimit = ref(1024)
 const upEnabled = ref(false)
 const upLimit = ref(512)
 const ids = ref<number[]>([])
+let openSeq = 0
 
-function applyRowsState(): void {
-  const rows = torrents.selectedTorrents
+function applyRowsState(overrides?: ReadonlyMap<number, LimitSnapshot>): void {
+  const rows = torrents.selectedTorrents.map((r) => {
+    const o = overrides?.get(r.id)
+    return o ? { ...r, ...o } : r
+  })
   if (rows.length === 0) return
   downEnabled.value = rows.every((r) => r.download_limited === true)
   downLimit.value = rows.find((r) => (r.download_limit ?? 0) > 0)?.download_limit ?? 1024
@@ -28,20 +48,22 @@ function applyRowsState(): void {
 function open(): void {
   const rows = torrents.selectedTorrents
   if (rows.length === 0) return
+  const token = ++openSeq
   ids.value = rows.map((r) => r.id)
   applyRowsState()
   visible.value = true
-  // Backfill limit fields if the first selected torrent has not loaded detail fields yet.
-  if (rows[0].download_limited === undefined) {
-    void torrents
-      .refreshOne(rows[0].id, [
-        'download_limited',
-        'download_limit',
-        'upload_limited',
-        'upload_limit',
-      ])
-      .then(() => {
-        if (visible.value) applyRowsState()
+
+  // Backfill limit fields for any selected torrents that have not loaded detail fields yet.
+  const missingIds = rows.filter((r) => r.download_limited === undefined).map((r) => r.id)
+  if (missingIds.length > 0) {
+    void torrentGet(SPEED_LIMIT_FIELDS, missingIds)
+      .then((resp) => {
+        if (!visible.value || token !== openSeq) return
+        const map = new Map<number, LimitSnapshot>()
+        for (const item of resp.torrents) {
+          map.set(item.id, item)
+        }
+        applyRowsState(map)
       })
       .catch(() => {})
   }
@@ -62,7 +84,7 @@ async function submit(): Promise<void> {
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     submitting.value = false
   }
@@ -71,7 +93,7 @@ async function submit(): Promise<void> {
 
 <template>
   <el-dialog v-model="visible" :title="t('dialog.speedLimit.title')" width="440px">
-    <el-form label-width="110px" label-position="left">
+    <el-form label-width="110px" label-position="left" @submit.prevent="submit">
       <el-form-item :label="t('dialog.speedLimit.down')">
         <el-checkbox v-model="downEnabled" class="enable" />
         <el-input-number

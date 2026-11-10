@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { Close } from '@element-plus/icons-vue'
 import { useSessionStore } from '../../stores/session'
 import { useTorrentsStore } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
+import { getErrorMessage } from '../../utils/error'
+import DirAutocomplete from '../common/DirAutocomplete.vue'
 
 /** torrent_set_location for the selected torrents (+ optional verify). */
 const { t } = useI18n()
@@ -19,47 +20,10 @@ const dir = ref('')
 const move = ref(true)
 const verifyAfter = ref(false)
 const ids = ref<number[]>([])
-const autocompleteRef = ref<{ getData?: (q: string) => Promise<void> } | null>(null)
 
 watch(move, (val) => {
   if (!val) verifyAfter.value = false
 })
-
-interface DirSuggestion {
-  value: string
-}
-
-const dirOptions = computed(() => {
-  const set = new Set<string>()
-  if (session.downloadDir) set.add(session.downloadDir)
-  for (const d of torrents.downloadDirs) {
-    if (d) set.add(d)
-  }
-  for (const d of ui.folderDictionary) {
-    if (d) set.add(d)
-  }
-  for (const h of ui.hiddenDownloadDirs) {
-    if (h !== session.downloadDir) set.delete(h)
-  }
-  return [...set]
-})
-
-function queryDirSearch(queryString: string, cb: (results: DirSuggestion[]) => void): void {
-  const all: DirSuggestion[] = dirOptions.value.map((d) => ({ value: d }))
-  if (!queryString || !queryString.trim()) {
-    cb(all)
-    return
-  }
-  const q = queryString.trim().toLowerCase()
-  const filtered = all.filter((item) => item.value.toLowerCase().includes(q))
-  cb(filtered)
-}
-
-function handleRemoveDir(path: string): void {
-  if (path === session.downloadDir) return
-  ui.removeKnownDir(path)
-  void autocompleteRef.value?.getData?.(dir.value)
-}
 
 function open(): void {
   const rows = torrents.selectedTorrents
@@ -78,17 +42,12 @@ async function submit(): Promise<void> {
   submitting.value = true
   const targetDir = dir.value.trim()
   try {
-    await torrents.changeLocation(
-      ids.value,
-      targetDir,
-      move.value,
-      move.value && verifyAfter.value,
-    )
+    await torrents.changeLocation(ids.value, targetDir, move.value, move.value && verifyAfter.value)
     ui.unhideDownloadDir(targetDir)
     torrents.clearSelection()
     visible.value = false
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     submitting.value = false
   }
@@ -97,30 +56,9 @@ async function submit(): Promise<void> {
 
 <template>
   <el-dialog v-model="visible" :title="t('dialog.changeDir.title')" width="520px">
-    <el-form label-width="110px" label-position="left">
+    <el-form label-width="110px" label-position="left" @submit.prevent="submit">
       <el-form-item :label="t('dialog.changeDir.dir')">
-        <el-autocomplete
-          ref="autocompleteRef"
-          v-model="dir"
-          :fetch-suggestions="queryDirSearch"
-          :trigger-on-focus="true"
-          clearable
-          class="full"
-        >
-          <template #default="{ item }">
-            <div class="dir-item">
-              <span class="dir-text" :title="item.value">{{ item.value }}</span>
-              <el-icon
-                v-if="item.value !== session.downloadDir"
-                class="dir-delete-btn"
-                :title="t('dialog.common.removeDir')"
-                @click.stop.prevent="handleRemoveDir(item.value)"
-              >
-                <Close />
-              </el-icon>
-            </div>
-          </template>
-        </el-autocomplete>
+        <DirAutocomplete v-model="dir" autofocus />
       </el-form-item>
       <el-form-item label=" ">
         <el-checkbox v-model="move">{{ t('dialog.changeDir.move') }}</el-checkbox>
@@ -139,40 +77,3 @@ async function submit(): Promise<void> {
     </template>
   </el-dialog>
 </template>
-
-<style scoped>
-.full {
-  width: 100%;
-}
-
-.dir-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 8px;
-}
-
-.dir-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dir-delete-btn {
-  flex-shrink: 0;
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
-  border-radius: 4px;
-  padding: 2px;
-  transition:
-    color 0.15s,
-    background-color 0.15s;
-}
-
-.dir-delete-btn:hover {
-  color: var(--el-color-danger);
-  background-color: var(--el-fill-color-light);
-}
-</style>

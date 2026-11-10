@@ -12,6 +12,7 @@ const emit = defineEmits<{
 
 const NGOSANG_BEST_URL =
   'https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt'
+const PUBLIC_LIST_TIMEOUT_MS = 15_000
 
 const visible = ref(false)
 const fetching = ref(false)
@@ -32,8 +33,10 @@ defineExpose({ open })
 async function fetchPublic(): Promise<void> {
   if (fetching.value) return
   fetching.value = true
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PUBLIC_LIST_TIMEOUT_MS)
   try {
-    const resp = await fetch(NGOSANG_BEST_URL)
+    const resp = await fetch(NGOSANG_BEST_URL, { signal: controller.signal })
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const body = await resp.text()
     const urls = body
@@ -46,6 +49,7 @@ async function fetchPublic(): Promise<void> {
   } catch {
     ElMessage.error(t('trackers.fetchFailed'))
   } finally {
+    clearTimeout(timer)
     fetching.value = false
   }
 }
@@ -67,10 +71,10 @@ function submit(): void {
     :title="mode === 'add' ? t('trackers.addTitle') : t('trackers.editTitle')"
     width="520px"
   >
-    <el-form label-position="top">
+    <el-form label-position="top" @submit.prevent="submit">
       <el-form-item :label="mode === 'add' ? t('trackers.urlsLabel') : t('trackers.urlLabel')">
-        <el-input v-if="mode === 'add'" v-model="text" type="textarea" :rows="8" />
-        <el-input v-else v-model="text" />
+        <el-input v-if="mode === 'add'" v-model="text" type="textarea" :rows="8" autofocus />
+        <el-input v-else v-model="text" autofocus />
       </el-form-item>
       <el-form-item v-if="mode === 'add'">
         <el-button size="small" :loading="fetching" @click="fetchPublic">

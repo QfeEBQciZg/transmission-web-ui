@@ -1,33 +1,22 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, type UploadRawFile, type UploadUserFile } from 'element-plus'
+import type { UploadRawFile, UploadUserFile } from 'element-plus'
 import { torrentAddByMetainfo } from '../../api/rpc'
-import { useSessionStore } from '../../stores/session'
-import { useTorrentsStore } from '../../stores/torrents'
-import { useUiStore } from '../../stores/ui'
+import { useAddTorrents } from '../../composables/useAddTorrents'
 import AddOptions from './AddOptions.vue'
 
 /** Add torrents by uploading .torrent files (metainfo sent as base64). */
 const { t } = useI18n()
-const session = useSessionStore()
-const torrents = useTorrentsStore()
-const ui = useUiStore()
+const { submitting, dir, setDefault, autoStart, labels, resetOptions, submitBatch } =
+  useAddTorrents()
 
 const visible = ref(false)
-const submitting = ref(false)
 const fileList = ref<UploadUserFile[]>([])
-const dir = ref('')
-const setDefault = ref(false)
-const autoStart = ref(true)
-const labels = ref<string[]>([])
 
 function open(): void {
   fileList.value = []
-  dir.value = session.downloadDir
-  setDefault.value = false
-  autoStart.value = session.session?.start_added_torrents ?? true
-  labels.value = []
+  resetOptions()
   visible.value = true
 }
 
@@ -56,49 +45,18 @@ function fileToBase64(file: File): Promise<string> {
       }
       resolve(btoa(bin))
     }
-    reader.onerror = () => reject(reader.error)
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'))
     reader.readAsArrayBuffer(file)
   })
 }
 
 async function submit(): Promise<void> {
   const raws = fileList.value.map((f) => f.raw).filter((f): f is UploadRawFile => f !== undefined)
-  if (raws.length === 0 || submitting.value) return
-  submitting.value = true
-  try {
-    for (const file of raws) {
-      try {
-        const metainfo = await fileToBase64(file)
-        const resp = await torrentAddByMetainfo(metainfo, {
-          ...(dir.value ? { download_dir: dir.value } : {}),
-          paused: !autoStart.value,
-          ...(labels.value.length > 0 ? { labels: labels.value } : {}),
-        })
-        if (resp.torrent_added) {
-          ElMessage.success(t('message.added', { name: resp.torrent_added.name }))
-          if (dir.value.trim()) ui.unhideDownloadDir(dir.value.trim())
-        } else if (resp.torrent_duplicate) {
-          ElMessage.warning(t('message.duplicate', { name: resp.torrent_duplicate.name }))
-          if (dir.value.trim()) ui.unhideDownloadDir(dir.value.trim())
-        }
-      } catch (e) {
-        ElMessage.error(t('message.addFailed', { msg: e instanceof Error ? e.message : String(e) }))
-      }
-    }
-    if (setDefault.value && dir.value && dir.value !== session.downloadDir) {
-      try {
-        await session.saveSession({ download_dir: dir.value })
-      } catch (e) {
-        ElMessage.error(
-          t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }),
-        )
-      }
-    }
-    visible.value = false
-    await torrents.requestRefresh(true)
-  } finally {
-    submitting.value = false
-  }
+  const ok = await submitBatch(raws, async (file, opts) => {
+    const metainfo = await fileToBase64(file)
+    return torrentAddByMetainfo(metainfo, opts)
+  })
+  if (ok) visible.value = false
 }
 </script>
 

@@ -3,11 +3,14 @@ import { computed, nextTick, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import type { SessionConfig } from '../../api/types'
 import { blocklistUpdate, freeSpace, portTest } from '../../api/rpc'
+import type { SupportLocale } from '../../i18n'
 import { useSessionStore } from '../../stores/session'
 import { useTorrentsStore } from '../../stores/torrents'
 import { useUiStore } from '../../stores/ui'
-import { formatBytes, labelColorStyle } from '../../utils/format'
+import { getErrorMessage } from '../../utils/error'
+import { formatBytes, formatMinutesOfDay, labelColorStyle } from '../../utils/format'
 import LabelChips from '../table/LabelChips.vue'
 import ImportConfigDialog from './ImportConfigDialog.vue'
 import ExportConfigDialog from './ExportConfigDialog.vue'
@@ -24,8 +27,55 @@ const visible = ref(false)
 const saving = ref(false)
 const activeTab = ref('basic')
 
-/** Daemon-editable fields (session_set keys). */
-const form = reactive({
+type SessionForm = Required<
+  Pick<
+    SessionConfig,
+    | 'download_dir'
+    | 'incomplete_dir_enabled'
+    | 'incomplete_dir'
+    | 'rename_partial_files'
+    | 'start_added_torrents'
+    | 'cache_size_mib'
+    | 'script_torrent_done_enabled'
+    | 'script_torrent_done_filename'
+    | 'peer_port'
+    | 'peer_port_random_on_start'
+    | 'port_forwarding_enabled'
+    | 'encryption'
+    | 'utp_enabled'
+    | 'dht_enabled'
+    | 'lpd_enabled'
+    | 'pex_enabled'
+    | 'peer_limit_global'
+    | 'peer_limit_per_torrent'
+    | 'blocklist_enabled'
+    | 'blocklist_url'
+    | 'speed_limit_down_enabled'
+    | 'speed_limit_down'
+    | 'speed_limit_up_enabled'
+    | 'speed_limit_up'
+    | 'seed_ratio_limited'
+    | 'seed_ratio_limit'
+    | 'idle_seeding_limit_enabled'
+    | 'idle_seeding_limit'
+    | 'queue_stalled_enabled'
+    | 'queue_stalled_minutes'
+    | 'download_queue_enabled'
+    | 'download_queue_size'
+    | 'seed_queue_enabled'
+    | 'seed_queue_size'
+    | 'alt_speed_enabled'
+    | 'alt_speed_down'
+    | 'alt_speed_up'
+    | 'alt_speed_time_enabled'
+    | 'alt_speed_time_begin'
+    | 'alt_speed_time_end'
+    | 'alt_speed_time_day'
+    | 'default_trackers'
+  >
+>
+
+const DEFAULT_SESSION_FORM: SessionForm = {
   download_dir: '',
   incomplete_dir_enabled: false,
   incomplete_dir: '',
@@ -68,7 +118,16 @@ const form = reactive({
   alt_speed_time_end: 1020,
   alt_speed_time_day: 127,
   default_trackers: '',
-})
+}
+
+const SESSION_FORM_KEYS = Object.keys(DEFAULT_SESSION_FORM) as Array<keyof SessionForm>
+
+/** Daemon-editable fields (session_set keys). */
+const form = reactive<SessionForm>({ ...DEFAULT_SESSION_FORM })
+
+function copySessionField<K extends keyof SessionForm>(source: SessionConfig | null, key: K): void {
+  form[key] = (source?.[key] ?? DEFAULT_SESSION_FORM[key]) as SessionForm[K]
+}
 
 const freeSpaceText = ref('')
 /** Folders-dictionary draft (one directory per line), persisted to the
@@ -80,6 +139,7 @@ const folderDictText = ref('')
 const moreAutoRefresh = ref(true)
 const moreRefreshSeconds = ref(5)
 const morePageSize = ref(50)
+const moreShowPeerFlags = ref(false)
 
 const presetLabelsList = ref<string[]>([])
 const newTagInputVisible = ref(false)
@@ -133,7 +193,7 @@ async function batchClearLabel(labelName: string): Promise<void> {
     )
     ElMessage.success(t('dialog.config.labels.cleared', { count: affected.length }))
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   }
 }
 
@@ -145,29 +205,26 @@ const blocklistUpdating = ref(false)
 
 /** RPC stores the alt-speed schedule as minutes from midnight; the
  *  time-select works with "HH:mm" strings, so bridge the two. */
-function minutesToTime(m: number): string {
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
-}
 function timeToMinutes(v: string): number {
   const [h, m] = v.split(':').map(Number)
   return h * 60 + m
 }
 
 const altTimeBegin = computed({
-  get: () => minutesToTime(form.alt_speed_time_begin),
+  get: () => formatMinutesOfDay(form.alt_speed_time_begin),
   set: (v: string) => {
     form.alt_speed_time_begin = timeToMinutes(v)
   },
 })
 const altTimeEnd = computed({
-  get: () => minutesToTime(form.alt_speed_time_end),
+  get: () => formatMinutesOfDay(form.alt_speed_time_end),
   set: (v: string) => {
     form.alt_speed_time_end = timeToMinutes(v)
   },
 })
 
 /** alt_speed_time_day bitmask presets (Sun=1 … Sat=64). */
-const altDayOptions = [127, 62, 65, 1, 2, 4, 8, 16, 32, 64] as const
+const DAYS = [127, 62, 65, 1, 2, 4, 8, 16, 32, 64] as const
 
 async function queryFreeSpace(dir: string): Promise<void> {
   if (!dir) {
@@ -187,54 +244,14 @@ function loadUiDrafts(): void {
   moreAutoRefresh.value = ui.autoRefresh
   moreRefreshSeconds.value = Math.round(ui.refreshIntervalMs / 1000)
   morePageSize.value = ui.pageSize
+  moreShowPeerFlags.value = ui.showPeerFlags
   presetLabelsList.value = [...ui.presetLabels]
 }
 
 function open(): void {
   const s = session.session
-  if (s) {
-    form.download_dir = s.download_dir ?? ''
-    form.incomplete_dir_enabled = s.incomplete_dir_enabled ?? false
-    form.incomplete_dir = s.incomplete_dir ?? ''
-    form.rename_partial_files = s.rename_partial_files ?? true
-    form.start_added_torrents = s.start_added_torrents ?? true
-    form.cache_size_mib = s.cache_size_mib ?? 4
-    form.script_torrent_done_enabled = s.script_torrent_done_enabled ?? false
-    form.script_torrent_done_filename = s.script_torrent_done_filename ?? ''
-    form.peer_port = s.peer_port ?? 51413
-    form.peer_port_random_on_start = s.peer_port_random_on_start ?? false
-    form.port_forwarding_enabled = s.port_forwarding_enabled ?? true
-    form.encryption = s.encryption ?? 'preferred'
-    form.utp_enabled = s.utp_enabled ?? true
-    form.dht_enabled = s.dht_enabled ?? true
-    form.lpd_enabled = s.lpd_enabled ?? true
-    form.pex_enabled = s.pex_enabled ?? true
-    form.peer_limit_global = s.peer_limit_global ?? 200
-    form.peer_limit_per_torrent = s.peer_limit_per_torrent ?? 50
-    form.blocklist_enabled = s.blocklist_enabled ?? false
-    form.blocklist_url = s.blocklist_url ?? ''
-    form.speed_limit_down_enabled = s.speed_limit_down_enabled ?? false
-    form.speed_limit_down = s.speed_limit_down ?? 100
-    form.speed_limit_up_enabled = s.speed_limit_up_enabled ?? false
-    form.speed_limit_up = s.speed_limit_up ?? 100
-    form.seed_ratio_limited = s.seed_ratio_limited ?? false
-    form.seed_ratio_limit = s.seed_ratio_limit ?? 2
-    form.idle_seeding_limit_enabled = s.idle_seeding_limit_enabled ?? false
-    form.idle_seeding_limit = s.idle_seeding_limit ?? 30
-    form.queue_stalled_enabled = s.queue_stalled_enabled ?? true
-    form.queue_stalled_minutes = s.queue_stalled_minutes ?? 30
-    form.download_queue_enabled = s.download_queue_enabled ?? true
-    form.download_queue_size = s.download_queue_size ?? 5
-    form.seed_queue_enabled = s.seed_queue_enabled ?? false
-    form.seed_queue_size = s.seed_queue_size ?? 5
-    form.alt_speed_enabled = s.alt_speed_enabled ?? false
-    form.alt_speed_down = s.alt_speed_down ?? 50
-    form.alt_speed_up = s.alt_speed_up ?? 50
-    form.alt_speed_time_enabled = s.alt_speed_time_enabled ?? false
-    form.alt_speed_time_begin = s.alt_speed_time_begin ?? 540
-    form.alt_speed_time_end = s.alt_speed_time_end ?? 1020
-    form.alt_speed_time_day = s.alt_speed_time_day ?? 127
-    form.default_trackers = s.default_trackers ?? ''
+  for (const key of SESSION_FORM_KEYS) {
+    copySessionField(s, key)
   }
   activeTab.value = 'basic'
   portTestResult.value = ''
@@ -257,22 +274,36 @@ async function save(): Promise<void> {
     )
     ui.setAutoRefresh(moreAutoRefresh.value, moreRefreshSeconds.value * 1000)
     ui.setPageSize(morePageSize.value)
+    ui.setShowPeerFlags(moreShowPeerFlags.value)
     ui.setPresetLabels([...presetLabelsList.value])
     await session.saveSession({ ...form })
     void session.refreshFreeSpace()
     ElMessage.success(t('options.saved'))
     visible.value = false
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     saving.value = false
   }
 }
 
-function restoreDefaults(): void {
+async function restoreDefaults(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      t('dialog.config.footer.restoreConfirm'),
+      t('dialog.config.footer.restoreDefaults'),
+      {
+        type: 'warning',
+        confirmButtonText: t('dialog.common.ok'),
+        cancelButtonText: t('dialog.common.cancel'),
+      },
+    )
+  } catch {
+    return
+  }
   ui.resetToDefaults()
   loadUiDrafts()
-  ElMessage.success(t('options.saved'))
+  ElMessage.success(t('dialog.config.footer.restored'))
 }
 
 function restoreHiddenDirs(): void {
@@ -288,7 +319,7 @@ async function testPort(): Promise<void> {
     const r = await portTest()
     portTestResult.value = r.port_is_open ? 'open' : 'closed'
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     portTesting.value = false
   }
@@ -302,7 +333,7 @@ async function updateBlocklist(): Promise<void> {
     await session.refreshSession()
     ElMessage.success(t('dialog.config.network.blocklistUpdated', { count: r.blocklist_size }))
   } catch (e) {
-    ElMessage.error(t('message.actionFailed', { msg: e instanceof Error ? e.message : String(e) }))
+    ElMessage.error(t('message.actionFailed', { msg: getErrorMessage(e) }))
   } finally {
     blocklistUpdating.value = false
   }
@@ -313,7 +344,7 @@ async function updateBlocklist(): Promise<void> {
   <el-dialog v-model="visible" :title="t('dialog.config.title')" width="620px">
     <el-tabs v-model="activeTab">
       <el-tab-pane :label="t('dialog.config.tabs.basic')" name="basic">
-        <el-form label-width="150px" label-position="left" class="basic-form">
+        <el-form label-width="150px" label-position="left" class="basic-form" @submit.prevent>
           <el-form-item :label="t('dialog.config.basic.downloadDir')">
             <el-input v-model="form.download_dir" @blur="queryFreeSpace(form.download_dir)">
               <template #append>{{ freeSpaceText }}</template>
@@ -358,7 +389,7 @@ async function updateBlocklist(): Promise<void> {
             <el-select
               :model-value="ui.locale"
               class="lang"
-              @change="(v: 'zh-CN' | 'en') => ui.setLocale(v)"
+              @change="(v: SupportLocale) => ui.setLocale(v)"
             >
               <el-option value="zh-CN" label="简体中文" />
               <el-option value="en" label="English" />
@@ -368,7 +399,7 @@ async function updateBlocklist(): Promise<void> {
       </el-tab-pane>
 
       <el-tab-pane :label="t('dialog.config.tabs.network')" name="network">
-        <el-form label-width="150px" label-position="left" class="basic-form">
+        <el-form label-width="150px" label-position="left" class="basic-form" @submit.prevent>
           <el-form-item :label="t('dialog.config.network.peerPort')">
             <el-input-number
               v-model="form.peer_port"
@@ -461,7 +492,7 @@ async function updateBlocklist(): Promise<void> {
       </el-tab-pane>
 
       <el-tab-pane :label="t('dialog.config.tabs.limit')" name="limit">
-        <el-form label-width="150px" label-position="left" class="basic-form">
+        <el-form label-width="150px" label-position="left" class="basic-form" @submit.prevent>
           <el-form-item label=" ">
             <el-checkbox v-model="form.speed_limit_down_enabled">
               {{ t('dialog.config.limit.downEnabled') }}
@@ -558,7 +589,7 @@ async function updateBlocklist(): Promise<void> {
       </el-tab-pane>
 
       <el-tab-pane :label="t('dialog.config.tabs.altSpeed')" name="altSpeed">
-        <el-form label-width="150px" label-position="left" class="basic-form">
+        <el-form label-width="150px" label-position="left" class="basic-form" @submit.prevent>
           <el-form-item label=" ">
             <el-checkbox v-model="form.alt_speed_enabled">
               {{ t('dialog.config.altSpeed.enabled') }}
@@ -603,7 +634,7 @@ async function updateBlocklist(): Promise<void> {
               class="lang"
             >
               <el-option
-                v-for="day in altDayOptions"
+                v-for="day in DAYS"
                 :key="day"
                 :value="day"
                 :label="t(`dialog.config.altSpeed.day.${day}`)"
@@ -614,7 +645,7 @@ async function updateBlocklist(): Promise<void> {
       </el-tab-pane>
 
       <el-tab-pane :label="t('dialog.config.tabs.folders')" name="folders">
-        <el-form label-position="top" class="basic-form">
+        <el-form label-position="top" class="basic-form" @submit.prevent>
           <el-form-item :label="t('dialog.config.folders.hint')">
             <el-input
               v-model="folderDictText"
@@ -635,7 +666,7 @@ async function updateBlocklist(): Promise<void> {
       </el-tab-pane>
 
       <el-tab-pane :label="t('dialog.config.tabs.more')" name="more">
-        <el-form label-width="150px" label-position="left" class="basic-form">
+        <el-form label-width="150px" label-position="left" class="basic-form" @submit.prevent>
           <el-form-item label=" ">
             <el-checkbox v-model="moreAutoRefresh">
               {{ t('dialog.config.more.autoRefresh') }}
@@ -654,6 +685,11 @@ async function updateBlocklist(): Promise<void> {
               <el-option v-for="s in [20, 50, 100]" :key="s" :value="s" :label="String(s)" />
               <el-option :value="0" :label="t('table.all')" />
             </el-select>
+          </el-form-item>
+          <el-form-item label=" ">
+            <el-checkbox v-model="moreShowPeerFlags">
+              {{ t('dialog.config.more.showPeerFlags') }}
+            </el-checkbox>
           </el-form-item>
           <el-form-item :label="t('dialog.config.more.defaultTrackers')">
             <el-input
@@ -788,12 +824,6 @@ async function updateBlocklist(): Promise<void> {
 
 .alt-time-sep {
   margin: 0 6px;
-  color: var(--twui-text-secondary);
-}
-
-.placeholder {
-  padding: 40px 0;
-  text-align: center;
   color: var(--twui-text-secondary);
 }
 
